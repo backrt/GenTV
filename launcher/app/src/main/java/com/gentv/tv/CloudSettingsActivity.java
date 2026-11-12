@@ -2,7 +2,6 @@ package com.gentv.tv;
 
 import android.app.Activity;
 import android.view.*;
-import android.graphics.drawable.*;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.widget.*;
@@ -30,18 +29,16 @@ public final class CloudSettingsActivity extends Activity {
     private TextView text(String value, int size, int color) {
         TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(color); return view;
     }
-    private GradientDrawable surface(int color, int stroke, int width, int radius) {
-        GradientDrawable shape = new GradientDrawable(); shape.setColor(color); shape.setCornerRadius(dp(radius));
-        shape.setStroke(dp(width),stroke); return shape;
-    }
     private Button action(int label, boolean primary) {
         Button button = new Button(this); button.setText(label); button.setTextSize(15); button.setAllCaps(false);
-        button.setTextColor(0xFFF5F5F7); button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        StateListDrawable background = new StateListDrawable();
-        background.addState(new int[]{android.R.attr.state_focused}, surface(primary?0xFF168FE5:0xFF424750,0xFFF5F5F7,2,12));
-        background.addState(new int[]{},surface(primary?0xFF117ABF:0xFF2D323B,0x33FFFFFF,1,12));
-        button.setBackground(background); button.setPadding(dp(20),0,dp(20),0);
-        button.setOnFocusChangeListener((v,on)->v.animate().scaleX(on?1.025f:1f).scaleY(on?1.025f:1f).setDuration(120).start());
+        button.setTextColor(new android.content.res.ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
+                new int[]{0xFF17202D, 0xFFF5F5F7}));
+        button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        button.setBackgroundResource(R.drawable.gentv_settings_choice);
+        button.setSelected(primary);
+        button.setPadding(dp(20),0,dp(20),0);
+        TvFocusMotion.attach(button);
         return button;
     }
     @Override protected void attachBaseContext(Context base) { super.attachBaseContext(LauncherLocale.wrap(base)); }
@@ -50,9 +47,9 @@ public final class CloudSettingsActivity extends Activity {
         FrameLayout backdrop = new FrameLayout(this); backdrop.setBackgroundColor(0x88080B10); backdrop.setOnClickListener(v->{if(!mandatory) finish();});
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(30),dp(26),dp(30),dp(24));
         card.setClipChildren(false); card.setClipToPadding(false);
-        card.setBackground(surface(0xF21C2129,0x40FFFFFF,1,24)); card.setElevation(dp(16)); card.setOnClickListener(v->{});
-        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(Math.min(dp(550),getResources().getDisplayMetrics().widthPixels-dp(48)),Math.min(dp(440),getResources().getDisplayMetrics().heightPixels-dp(40)),Gravity.CENTER);
-        ScrollView scroll=new ScrollView(this); scroll.setFillViewport(true); scroll.addView(card); backdrop.addView(scroll,position);
+        card.setBackground(getDrawable(R.drawable.glass_panel)); card.setElevation(dp(20)); card.setOnClickListener(v->{});
+        FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(Math.min(dp(550),getResources().getDisplayMetrics().widthPixels-dp(48)),ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.CENTER);
+        ScrollView scroll=new ScrollView(this); scroll.addView(card); backdrop.addView(scroll,position);
         LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
         android.text.SpannableString brand = new android.text.SpannableString("GenTV");
         brand.setSpan(new android.text.style.ForegroundColorSpan(0xFF64C7F5),3,5,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -76,9 +73,11 @@ public final class CloudSettingsActivity extends Activity {
         LinearLayout.LayoutParams statsPosition=new LinearLayout.LayoutParams(-1,dp(42)); statsPosition.topMargin=dp(14);statsPosition.bottomMargin=dp(6);card.addView(stats,statsPosition);
         TextView statsHint=text(getString(R.string.cloud_statistics_hint),11,0xFF929EAD); card.addView(statsHint);
         mandatory(TvCloud.required(this));
-        check.setOnClickListener(v->check()); setContentView(backdrop); check.requestFocus();
+        check.setOnClickListener(v->check()); setContentView(backdrop);
+        WallpaperBackdrop.applyOverlay(this, (View) findViewById(android.R.id.content));
+        check.requestFocus();
         if(!TvCloud.enabled()) {
-            status.setText(R.string.cloud_unconfigured); check.setVisibility(View.GONE); stats.setVisibility(View.GONE); statsHint.setVisibility(View.GONE); later.requestFocus();
+            status.setText(R.string.cloud_unconfigured); check.setVisibility(View.GONE); divider.setVisibility(View.GONE); stats.setVisibility(View.GONE); statsHint.setVisibility(View.GONE); later.requestFocus();
         } else if(TvCloud.prefs(this).getLong("pendingVersion",0)>BuildConfig.VERSION_CODE) {
             check.setText(R.string.cloud_install); check.setOnClickListener(v->install());
         } else if(getIntent().getBooleanExtra("check",false)) check();

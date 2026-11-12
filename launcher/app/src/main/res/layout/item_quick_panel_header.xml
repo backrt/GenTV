@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:focusable="false"
+    android:paddingBottom="3px"
+    android:clipChildren="false"
+    android:clipToPadding="false">
+
+    <TextClock
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:format12Hour="HH:mm"
+        android:format24Hour="HH:mm"
+        android:fontFamily="@string/font_medium"
+        android:textColor="#FFFFFFFF"
+        android:textSize="38sp"
+        android:includeFontPadding="false" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+
+        <TextClock
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:format12Hour="@string/quick_date_format"
+            android:format24Hour="@string/quick_date_format"
+            android:textColor="#BFD0D0D2"
+            android:textSize="16sp" />
+
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:src="@drawable/ic_wifi"
+            android:tint="#BFD0D0D2"
+            android:contentDescription="@null" />
+
+        <TextView
+            android:id="@+id/quickNetworkName"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="7dp"
+            android:maxWidth="124dp"
+            android:singleLine="true"
+            android:ellipsize="end"
+            android:textColor="#BFD0D0D2"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:orientation="horizontal"
+        android:clipChildren="false"
+        android:gravity="center">
+
+        <LinearLayout
+            android:id="@+id/quickInputs"
+            style="@style/QuickAction"
+            android:contentDescription="@string/inputs">
+            <FrameLayout style="@style/QuickActionCircle">
+                <ImageView style="@style/QuickActionIcon" android:src="@drawable/ic_input" />
+            </FrameLayout>
+            <TextView style="@style/QuickActionLabel" android:text="@string/inputs" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/quickNetwork"
+            style="@style/QuickAction"
+            android:contentDescription="@string/quick_network">
+            <FrameLayout style="@style/QuickActionCircle">
+                <ImageView style="@style/QuickActionIcon" android:src="@drawable/ic_wifi" />
+            </FrameLayout>
+            <TextView style="@style/QuickActionLabel" android:text="@string/quick_network" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/quickSystem"
+            style="@style/QuickAction"
+            android:contentDescription="@string/settings">
+            <FrameLayout style="@style/QuickActionCircle">
+                <ImageView style="@style/QuickActionIcon" android:src="@drawable/ic_settings" />
+            </FrameLayout>
+            <TextView style="@style/QuickActionLabel" android:text="@string/settings" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/quickVolumeSection"
+        android:layout_width="match_parent"
+        android:layout_height="54dp"
+        android:layout_marginTop="16dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="18dp"
+        android:paddingEnd="16dp"
+        android:background="@drawable/quick_volume_bg">
+
+        <ImageView
+            android:layout_width="20dp"
+            android:layout_height="20dp"
+            android:src="@drawable/ic_volume"
+            android:tint="#FFFFFFFF"
+            android:contentDescription="@null" />
+
+        <SeekBar
+            android:id="@+id/quickVolume"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="10dp"
+            android:progressTint="#FFE7E8EA"
+            android:progressBackgroundTint="#66FFFFFF"
+            android:thumbTint="#FFFFFFFF" />
+
+        <TextView
+            android:id="@+id/quickVolumeValue"
+            android:layout_width="38dp"
+            android:layout_height="wrap_content"
+            android:gravity="end"
+            android:textColor="#FFFFFFFF"
+            android:textSize="20sp"
+            android:fontFamily="@string/font_medium" />
+    </LinearLayout>
+</LinearLayout>

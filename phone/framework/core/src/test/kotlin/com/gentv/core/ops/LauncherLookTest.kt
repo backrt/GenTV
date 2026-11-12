@@ -48,6 +48,28 @@ class LauncherLookTest {
         assertTrue("switching looks clears the old collection", tv.pushed.keys.none { it.startsWith("$dir/wallpapers/") || it == "$dir/wallpaper.jpg" })
     }
 
+    @Test fun aVideoStreamsToHomeAndSwitchingLooksRemovesIt() = runTest {
+        val tv = FakeTv.googleTv()
+        val look = LauncherLook(tv) { 7 }
+        val mp4 = byteArrayOf(0, 0, 0, 16, 'f'.code.toByte(), 't'.code.toByte(),
+            'y'.code.toByte(), 'p'.code.toByte(), 'i'.code.toByte(), 's'.code.toByte(),
+            'o'.code.toByte(), 'm'.code.toByte())
+        assertTrue(look.applyVideo(mp4.size.toLong()) { mp4.inputStream() })
+        assertTrue(mp4.contentEquals(tv.pushed["$dir/wallpaper.mp4"]))
+        assertTrue("wallpaper.mp4" in tv.lookWrites)
+        assertEquals(1, tv.lookRestarts)
+
+        assertTrue(look.apply(LookFiles("default", "{}")))
+        assertNull(tv.pushed["$dir/wallpaper.mp4"])
+    }
+
+    @Test fun anInvalidVideoIsRejectedBeforeTransfer() = runTest {
+        val tv = FakeTv.googleTv()
+        val bytes = ByteArray(12)
+        assertTrue(runCatching { LauncherLook(tv).applyVideo(bytes.size.toLong()) { bytes.inputStream() } }.isFailure)
+        assertTrue(tv.lookWrites.isEmpty())
+    }
+
     @Test fun noDockOnTheTvMeansNoSampleDockEither() {
         val out = Json.parseToJsonElement(LauncherLook.merged(glass, emptyList())).jsonObject
         assertFalse("the theme's sample apps never become the owner's dock", out.containsKey("dock_apps"))

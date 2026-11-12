@@ -1535,6 +1535,30 @@ class WizardViewModel(
         com.gentv.core.ops.LookFiles("photo", PHOTO_CONFIG, wallpaper = img.jpeg)
     }
 
+    fun applyVideo(file: PickedFile) {
+        if ((_ui.value.home as? HomeState.Look)?.look?.applying != null) return
+        if (file.size !in 12L..com.gentv.core.ops.LauncherLook.MAX_VIDEO_BYTES) {
+            setLook { it.copy(message = RestoreUi.Finished("Choose an MP4 video up to 100 MB whose size is available.", ok = false)) }
+            return
+        }
+        setLook { it.copy(applying = "video", message = null) }
+        wizard(WizardEvent.Busy(true))
+        viewModelScope.launch {
+            val ok = try {
+                withShell { s -> com.gentv.core.ops.LauncherLook(s).applyVideo(file.size, file.open) } == true
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                trace.line("look video: ${error.message}")
+                false
+            }
+            trace.line("look video: ok=$ok")
+            setLook { it.copy(applying = null, current = if (ok) "video" else it.current,
+                message = RestoreUi.Finished(if (ok) "Your video was sent to your TV." else "The video could not be sent. Choose an MP4 and try again.", ok = ok)) }
+            wizard(WizardEvent.Busy(false))
+        }
+    }
+
     private var lastPhoto: com.gentv.mobile.data.WallpaperImage? = null
 
     private fun putLook(id: String, done: String?, make: suspend () -> com.gentv.core.ops.LookFiles?) {

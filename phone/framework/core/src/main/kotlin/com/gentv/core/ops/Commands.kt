@@ -109,6 +109,7 @@ object Commands {
     private val LOOK_FILE = Regex("^(wallpapers/)?[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
     private fun lookFile(name: String): String { require(LOOK_FILE.matches(name)) { "bad file name" }; return name }
     fun lookStage(name: String) = "/data/local/tmp/gentv-look-" + lookFile(name).replace('/', '-')
+    fun lookRemoveStage(name: String) = "rm -f ${lookStage(name)} 2>/dev/null; echo removed"
 
     /**
      * Writes a staged file through the launcher's ThemeProvider, so the launcher owns it; falls back to cp.
@@ -120,7 +121,8 @@ object Commands {
         val stage = lookStage(f)
         val sub = if (f.startsWith("wallpapers/")) "mkdir -p $dir/wallpapers 2>/dev/null; " else ""
         return "${sub}rm -f $dir/$f 2>/dev/null; { o=\$(content write --uri content://${PackageName.require(pkg)}.theme/$f < $stage 2>&1) && " +
-            "case \"\$o\" in *'Unsupported operation'*) false ;; esac; } || cp $stage $dir/$f 2>/dev/null; rm -f $stage; echo put"
+            "case \"\$o\" in *'Unsupported operation'*) false ;; esac; } || cp $stage $dir/$f 2>/dev/null; " +
+            "result=\$?; rm -f $stage; if [ \"\$result\" -eq 0 ]; then echo put; else echo failed; fi"
     }
 
     fun lookDelete(pkg: String, name: String) =

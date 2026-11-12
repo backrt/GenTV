@@ -11,7 +11,7 @@ final class InputSignalDrawable extends Drawable {
     private final ValueAnimator animator=ValueAnimator.ofFloat(0,1);
     private float phase;
     InputSignalDrawable(float density) {
-        size=Math.round(18.2f*density);paint.setColor(Color.WHITE);paint.setStrokeWidth(2.6f);paint.setStrokeCap(Paint.Cap.ROUND);
+        size=Math.round(26f*density);paint.setColor(Color.WHITE);paint.setStrokeWidth(2.6f);paint.setStrokeCap(Paint.Cap.ROUND);
         animator.setDuration(1600);animator.setRepeatCount(ValueAnimator.INFINITE);
         animator.setInterpolator(new android.view.animation.LinearInterpolator());
         animator.addUpdateListener(a->{phase=(float)a.getAnimatedValue();invalidateSelf();});

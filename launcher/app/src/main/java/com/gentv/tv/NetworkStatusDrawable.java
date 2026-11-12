@@ -9,7 +9,7 @@ final class NetworkStatusDrawable extends Drawable {
     private final int size,level;
     private final boolean ethernet,online,validated;
     NetworkStatusDrawable(float density,boolean ethernet,boolean online,boolean validated,int level) {
-        size=Math.round(18.2f*density);this.ethernet=ethernet;this.online=online;this.validated=validated;this.level=level;
+        size=Math.round(26f*density);this.ethernet=ethernet;this.online=online;this.validated=validated;this.level=level;
     }
     @Override public void draw(Canvas c) {
         c.save();c.translate(getBounds().left,getBounds().top);c.scale(getBounds().width()/28f,getBounds().height()/28f);

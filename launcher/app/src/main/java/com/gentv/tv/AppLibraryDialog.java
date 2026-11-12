@@ -31,7 +31,8 @@ import androidx.annotation.NonNull;
 import androidx.dynamicanimation.animation.FloatPropertyCompat;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
-import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.leanback.widget.BaseGridView;
+import androidx.leanback.widget.HorizontalGridView;
 import androidx.recyclerview.widget.RecyclerView;
 
 import java.text.Collator;
@@ -96,7 +97,7 @@ final class AppLibraryDialog {
     private final Map<String, String> labels = new HashMap<>();
     private long catalogTime;
     private PopupWindow actionPopup;
-    private RecyclerView catalog;
+    private HorizontalGridView catalog;
     private FrameLayout shelf;
     private GlassView highlight;
     private SpringAnimation spring;
@@ -134,6 +135,15 @@ final class AppLibraryDialog {
         bg.setColor(color);
         bg.setCornerRadius(dp(radius));
         bg.setStroke(dp(1), 0x18FFFFFF);
+        return bg;
+    }
+
+    private GradientDrawable catalogCard(boolean onHome) {
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                onHome ? new int[]{0x596AABA9, 0x2B25384B}
+                        : new int[]{0x526F849B, 0x28212D40});
+        bg.setCornerRadius(dp(18));
+        bg.setStroke(dp(1), onHome ? 0x8AADE7E0 : 0x70DDEEFF);
         return bg;
     }
 
@@ -377,12 +387,11 @@ final class AppLibraryDialog {
         // The glass uses physical x coordinates; only the catalogue mirrors its item order.
         shelf.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
         shelf.setClipChildren(false);
-        RecyclerView list = new RecyclerView(activity);
+        HorizontalGridView list = new HorizontalGridView(activity);
         list.setLayoutDirection(rtl ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
         catalog = list;
-        list.setLayoutManager(new LinearLayoutManager(activity, RecyclerView.HORIZONTAL, false) {
-            @Override protected boolean isLayoutRTL() { return rtl; }
-        });
+        list.setNumRows(1);
+        list.setWindowAlignment(BaseGridView.WINDOW_ALIGN_BOTH_EDGE);
         list.setItemAnimator(null);
         list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         list.setClipToPadding(false);
@@ -413,10 +422,18 @@ final class AppLibraryDialog {
         for (int i = 0; i < apps.size(); i++) {
             if (apps.get(i).activityInfo.packageName.equals(selectedPackage)) { position = i; break; }
         }
-        ((LinearLayoutManager) list.getLayoutManager()).scrollToPositionWithOffset(position, selectedOffset);
+        list.scrollToPosition(position);
         final int target = position;
         list.post(() -> {
             if (catalog != list || !popup.isShowing()) return;
+            View restored = list.getLayoutManager().findViewByPosition(target);
+            if (restored != null && selectedOffset != 0) {
+                int current = rtl
+                        ? list.getWidth() - list.getPaddingRight()
+                            - list.getLayoutManager().getDecoratedRight(restored)
+                        : list.getLayoutManager().getDecoratedLeft(restored) - list.getPaddingLeft();
+                list.scrollBy(rtl ? selectedOffset - current : current - selectedOffset, 0);
+            }
             RecyclerView.ViewHolder holder = list.findViewHolderForAdapterPosition(target);
             if (holder != null) holder.itemView.requestFocus();
         });
@@ -596,10 +613,11 @@ final class AppLibraryDialog {
     private final class Catalog extends RecyclerView.Adapter<Row> {
         @NonNull @Override public Row onCreateViewHolder(@NonNull ViewGroup parent, int type) {
             FrameLayout row = new FrameLayout(activity);
-            RecyclerView.LayoutParams params = new RecyclerView.LayoutParams(dp(132), dp(170));
-            params.setMargins(dp(6), dp(2), dp(6), dp(2));
-            row.setLayoutParams(params);
-            row.setPadding(dp(10), dp(12), dp(10), dp(10));
+            // Let HorizontalGridView supply its own LayoutParams. RecyclerView.LayoutParams
+            // crashes inside Leanback's GridLayoutManager when the first card is laid out.
+            row.setMinimumWidth(dp(132));
+            row.setMinimumHeight(dp(170));
+            row.setPadding(dp(16), dp(14), dp(16), dp(12));
             row.setFocusableInTouchMode(true);
             row.setClickable(true);
             LinearLayout content = new LinearLayout(activity);
@@ -641,7 +659,7 @@ final class AppLibraryDialog {
             boolean recent = !selectionMode && LibraryApps.recent(installTimes.getOrDefault(pkg, 0L), catalogTime);
             status.setText(home ? R.string.library_on_home : recent ? R.string.library_recent : R.string.library_add_home);
             status.setVisibility(home || !okOpens ? View.VISIBLE : View.INVISIBLE);
-            holder.itemView.setBackground(surface(home ? 0x1475BBA4 : 0x0CFFFFFF, 18));
+            holder.itemView.setBackground(catalogCard(home));
             View check = holder.itemView.findViewById(R.id.dot);
             check.getLayoutParams().width = dp(home ? 18 : 8);
             check.getLayoutParams().height = dp(home ? 18 : 8);

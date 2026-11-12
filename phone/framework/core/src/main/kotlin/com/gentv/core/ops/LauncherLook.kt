@@ -51,6 +51,40 @@ class LauncherLook(private val tv: TvShell, private val clock: () -> Long = Syst
         tv.run(Commands.lookClearWallpapers(pkg))
         for ((name, bytes) in look.wallpapers) put("wallpapers/$name", bytes)
         if (look.captions != null) put("wallpapers/captions.txt", look.captions) else tv.run(Commands.lookDelete(pkg, "wallpapers/captions.txt"))
+        tv.run(Commands.lookDelete(pkg, "wallpaper.mp4"))
+        put("theme_revision", clock().toString().toByteArray())
+        return Parse.lines(tv.run(Commands.restartLook(pkg))).contains("restarted")
+    }
+
+    /** Streams an MP4 from the phone without buffering it in RAM, then opens it on Home. */
+    suspend fun applyVideo(size: Long, open: () -> java.io.InputStream): Boolean {
+        require(size in 12L..MAX_VIDEO_BYTES) { "Video must be an MP4 no larger than 100 MB" }
+        open().use { source ->
+            val header = ByteArray(12)
+            var count = 0
+            while (count < header.size) {
+                val n = source.read(header, count, header.size - count)
+                if (n <= 0) break
+                count += n
+            }
+            require(count == header.size && String(header, 4, 4, Charsets.US_ASCII) == "ftyp") {
+                "Video is not an MP4"
+            }
+        }
+        if (!Parse.lines(tv.run(Commands.makeConfigDir(pkg))).contains("ok")) return false
+        val dock = currentDock()
+        val stage = Commands.lookStage("wallpaper.mp4")
+        try {
+            var sent = 0L
+            open().use { tv.pushStream(it, size, stage) { count -> sent = count } }
+            require(sent == size) { "Video changed while it was being sent" }
+            if (!Parse.lines(tv.run(Commands.lookPut(pkg, "wallpaper.mp4"))).contains("put")) return false
+        } finally {
+            tv.run(Commands.lookRemoveStage("wallpaper.mp4"))
+        }
+        put("config.json", merged("{\"wallpaper\":true,\"background_color\":\"#000000\",\"dock_glass\":true}", dock).toByteArray())
+        tv.run(Commands.lookDelete(pkg, "wallpaper.jpg"))
+        tv.run(Commands.lookClearWallpapers(pkg))
         put("theme_revision", clock().toString().toByteArray())
         return Parse.lines(tv.run(Commands.restartLook(pkg))).contains("restarted")
     }
@@ -75,6 +109,7 @@ class LauncherLook(private val tv: TvShell, private val clock: () -> Long = Syst
     }.getOrDefault(emptyList())
 
     companion object {
+        const val MAX_VIDEO_BYTES = 100L * 1024 * 1024
         /** The theme's settings with the owner's dock in place of the theme's sample dock. */
         fun merged(config: String, dock: List<String>): String {
             val theme = runCatching { Json.parseToJsonElement(config).jsonObject }.getOrDefault(JsonObject(emptyMap()))

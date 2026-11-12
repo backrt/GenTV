@@ -37,6 +37,19 @@ final class Lunar {
         return res.getString(R.string.lunar_date_format, l[0], month, year);
     }
 
+    /** Short Chinese month and day for the home clock, such as 十月初三. */
+    static String todayShortChinese(int utcOffset) {
+        Calendar c = Calendar.getInstance();
+        int[] date = fromSolar(c.get(Calendar.DAY_OF_MONTH), c.get(Calendar.MONTH) + 1,
+                c.get(Calendar.YEAR), utcOffset);
+        String[] months = {"正月", "二月", "三月", "四月", "五月", "六月", "七月", "八月",
+                "九月", "十月", "冬月", "腊月"};
+        String[] days = {"初一", "初二", "初三", "初四", "初五", "初六", "初七", "初八", "初九", "初十",
+                "十一", "十二", "十三", "十四", "十五", "十六", "十七", "十八", "十九", "二十",
+                "廿一", "廿二", "廿三", "廿四", "廿五", "廿六", "廿七", "廿八", "廿九", "三十"};
+        return (date[3] == 1 ? "闰" : "") + months[date[1] - 1] + days[date[0] - 1];
+    }
+
     /** Gregorian date to {day, month, year, leap (1 = leap month)} of the lunar calendar at UTC+tz. */
     static int[] fromSolar(int dd, int mm, int yy, double tz) {
         long dayNumber = jdFromDate(dd, mm, yy);
