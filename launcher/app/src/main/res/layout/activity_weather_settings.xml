@@ -114,11 +114,4 @@
         android:textColor="#BFFFFFFF"
         android:textSize="17sp" />
 
-    <TextView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="20dp"
-        android:text="@string/weather_source"
-        android:textColor="#8099B3CC"
-        android:textSize="12sp" />
 </LinearLayout>

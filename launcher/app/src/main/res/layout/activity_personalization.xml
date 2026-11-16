@@ -32,6 +32,13 @@
         android:layout_height="match_parent"
         android:background="#80030A18" />
 
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true"
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:focusable="false">
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
@@ -75,7 +82,7 @@
         <androidx.leanback.widget.HorizontalGridView
             android:id="@+id/wallpaperChoices"
             android:layout_width="match_parent"
-            android:layout_height="183dp"
+            android:layout_height="151dp"
             android:nextFocusDown="@id/wallpaperMotionChoices"
             android:clipChildren="false"
             android:clipToPadding="false"
@@ -93,10 +100,29 @@
         <androidx.leanback.widget.HorizontalGridView
             android:id="@+id/wallpaperMotionChoices"
             android:layout_width="match_parent"
-            android:layout_height="183dp"
+            android:layout_height="151dp"
             android:nextFocusUp="@id/wallpaperChoices"
+            android:nextFocusDown="@id/wallpaperUserChoices"
+            android:clipChildren="false"
+            android:clipToPadding="false"
+            android:overScrollMode="never" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="@string/wallpaper_user_title"
+            android:textColor="#EEFFFFFF"
+            android:textSize="18sp"
+            android:fontFamily="@string/font_medium" />
+
+        <androidx.leanback.widget.HorizontalGridView
+            android:id="@+id/wallpaperUserChoices"
+            android:layout_width="match_parent"
+            android:layout_height="151dp"
+            android:nextFocusUp="@id/wallpaperMotionChoices"
             android:clipChildren="false"
             android:clipToPadding="false"
             android:overScrollMode="never" />
     </LinearLayout>
+    </ScrollView>
 </FrameLayout>

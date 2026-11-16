@@ -108,7 +108,7 @@ public final class LauncherSettingsActivity extends Activity {
         }
         screensaverChoice = findViewById(R.id.screensaverChoice);
         screensaverChoice.setOnClickListener(v -> {
-            int[] minutes = {2, 10, 60, 0};
+            int[] minutes = {1, 2, 10, 60, 0};
             String[] labels = getResources().getStringArray(R.array.screensaver_times);
             int current = ScreensaverIdle.minutes(choices.getInt(ScreensaverIdle.MINUTES_KEY, ScreensaverIdle.DEFAULT_MINUTES));
             int checked = 0;
@@ -179,8 +179,7 @@ public final class LauncherSettingsActivity extends Activity {
             refresh();
         });
         findViewById(R.id.defaultHomeChoice).setOnClickListener(v -> {
-            Toast.makeText(this, R.string.home_settings_help, Toast.LENGTH_LONG).show();
-            open(new Intent(Settings.ACTION_HOME_SETTINGS));
+            open(new Intent(this, HomeSettingsActivity.class));
         });
         findViewById(R.id.tvSettingsChoice).setOnClickListener(v ->
                 open(SystemSettings.intent(this, Settings.ACTION_SETTINGS)));
@@ -283,7 +282,7 @@ public final class LauncherSettingsActivity extends Activity {
         advancedChoice.setEnabled(animations);
         advancedChoice.setAlpha(animations ? 1f : 0.5f);
         int minutes = ScreensaverIdle.minutes(choices.getInt(ScreensaverIdle.MINUTES_KEY, ScreensaverIdle.DEFAULT_MINUTES));
-        int index = minutes == 10 ? 1 : minutes == 60 ? 2 : minutes == 0 ? 3 : 0;
+        int index = minutes == 2 ? 1 : minutes == 10 ? 2 : minutes == 60 ? 3 : minutes == 0 ? 4 : 0;
         screensaverChoice.setText(getString(R.string.screensaver_delay_state,
                 getResources().getStringArray(R.array.screensaver_times)[index]));
         openOnStartChoice.setText(getString(R.string.open_on_start_state, openOnStartLabel()));

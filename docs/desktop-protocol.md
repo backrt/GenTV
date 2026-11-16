@@ -63,13 +63,14 @@ The online wallpaper feed is separate from the desktop layout protocol: https://
 ### Aerial screensaver
 
 Home uses the existing local/online image wallpaper rotation. It never creates a
-video player. Pressing Back on Home first returns focus to the first app tile if
-another control or tile is focused, scrolling to the beginning as needed. Back
-while the first tile is focused opens `AerialScreensaverActivity`. The saver
+video player. Pressing Back on the first Home screen enters a wallpaper-only mode
+inside Home, with a small clock in the upper-left corner. Home controls fade out
+and the clock fades in; the reverse transition plays when any key returns to the
+desktop. From later app rows, Back first returns to the first row. The mode
 also opens after Home remains idle for the interval selected in Launcher settings:
-2 minutes (default), 10 minutes, 60 minutes, or Never. The TV preference
-`launcher_settings.screensaver_minutes` stores 2, 10, 60 or 0 (Never). Invalid values, including the retired 30-minute setting, fall
-back to 2 minutes; restoring theme defaults restores 2 minutes. The older
+1 minute (default), 2 minutes, 10 minutes, 60 minutes, or Never. The TV preference
+`launcher_settings.screensaver_minutes` stores 1, 2, 10, 60 or 0 (Never). Invalid values, including the retired 30-minute setting, fall
+back to 1 minute; restoring theme defaults restores 1 minute. The older
 `background_mode` video/image preference no longer affects Home. The legacy
 `home_idle_clock_minutes` theme property no longer controls Home idle behavior;
 the separate system clock dream remains available.

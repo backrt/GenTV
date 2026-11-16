@@ -42,10 +42,7 @@ final class WeatherStore {
 
     static void attempted(Context context, long now) { prefs(context).edit().putLong(ATTEMPTED, now).apply(); }
     static long updated(Context context) { return prefs(context).getLong(UPDATED, 0); }
-    static long lastAttempt(Context context) {
-        SharedPreferences prefs = prefs(context);
-        return prefs.contains(MAXIMUM) && prefs.contains(MINIMUM) ? prefs.getLong(ATTEMPTED, 0) : 0;
-    }
+    static long lastAttempt(Context context) { return prefs(context).getLong(ATTEMPTED, 0); }
     static WeatherApi.Current cached(Context context) {
         SharedPreferences prefs = prefs(context);
         return prefs.getLong(UPDATED, 0) > 0

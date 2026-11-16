@@ -155,9 +155,12 @@ public final class QuickSettingsActivity extends Activity {
 
     private int rowIcon(int index) {
         switch (index) {
-            case 0: case 4: return R.drawable.ic_picture;
+            case 0: return R.drawable.ic_picture;
             case 1: return R.drawable.ic_info;
-            case 5: return R.drawable.ic_apps;
+            case 2: return R.drawable.ic_adb_debug;
+            case 3: return R.drawable.ic_city_pin;
+            case 4: return R.drawable.ic_apps;
+            case 5: return R.drawable.ic_home_settings;
             default: return R.drawable.ic_settings;
         }
     }
@@ -168,7 +171,7 @@ public final class QuickSettingsActivity extends Activity {
             case 1: return R.string.quick_update;
             case 2: return R.string.adb_guide_title;
             case 3: return R.string.weather_settings_title;
-            case 4: return R.string.quick_picture;
+            case 5: return R.string.home_set_default;
             default: return R.string.more_apps;
         }
     }
@@ -179,7 +182,7 @@ public final class QuickSettingsActivity extends Activity {
             case 1: return new Intent(this, CloudSettingsActivity.class);
             case 2: return new Intent(this, AdbGuideActivity.class);
             case 3: return new Intent(this, WeatherSettingsActivity.class);
-            case 4: return SystemSettings.intent(this, Settings.ACTION_DISPLAY_SETTINGS);
+            case 5: return new Intent(this, HomeSettingsActivity.class);
             default: return new Intent(this, MoreAppsActivity.class);
         }
     }

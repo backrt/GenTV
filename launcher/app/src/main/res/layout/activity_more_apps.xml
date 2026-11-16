@@ -61,16 +61,22 @@
             android:textColor="#B3FFFFFF"
             android:textSize="15sp" />
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/apps"
+        <FrameLayout
             android:layout_width="match_parent"
             android:layout_height="0dp"
             android:layout_weight="1"
             android:layout_marginTop="24dp"
-            android:clipChildren="false"
-            android:clipToPadding="false"
-            android:focusable="false"
-            android:overScrollMode="never" />
+            android:clipChildren="true"
+            android:clipToPadding="true">
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/apps"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipChildren="false"
+                android:clipToPadding="false"
+                android:focusable="false"
+                android:overScrollMode="never" />
+        </FrameLayout>
 
         <TextView
             android:id="@+id/empty"

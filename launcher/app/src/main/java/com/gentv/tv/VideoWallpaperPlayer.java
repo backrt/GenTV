@@ -37,7 +37,8 @@ final class VideoWallpaperPlayer implements TextureView.SurfaceTextureListener {
     VideoWallpaperPlayer(Context context, FrameLayout root) {
         this.context = context;
         File dir = Config.dir(context);
-        file = dir == null ? null : new File(dir, "wallpaper.mp4");
+        file = UserWallpaper.isVideo(BundledWallpapers.selected(context))
+                ? UserWallpaper.video(context) : dir == null ? null : new File(dir, "wallpaper.mp4");
         video = new TextureView(context);
         heldFrame = new ImageView(context);
         heldFrame.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -66,6 +67,7 @@ final class VideoWallpaperPlayer implements TextureView.SurfaceTextureListener {
         }
         bundledResource = BundledWallpapers.videoResource(context);
         if (bundledResource == 0 && (!BundledWallpapers.selected(context).isEmpty()
+                && !UserWallpaper.isVideo(BundledWallpapers.selected(context))
                 || file == null || !file.isFile() || file.length() < 12
                 || file.length() > MAX_BYTES)) return;
         active = true;
@@ -78,7 +80,7 @@ final class VideoWallpaperPlayer implements TextureView.SurfaceTextureListener {
     void stop() {
         // Keep the last video frame behind Home while another page is open. Without it the
         // bundled still preview flashes until MediaPlayer renders its first frame on return.
-        if (active && video.isAvailable() && video.getAlpha() > 0f) {
+        if (heldBitmap == null && active && video.isAvailable() && video.getAlpha() > 0f) {
             try {
                 Bitmap frame = video.getBitmap(960, 540);
                 if (frame != null) {
@@ -98,13 +100,30 @@ final class VideoWallpaperPlayer implements TextureView.SurfaceTextureListener {
     /** A translucent panel still shows Home behind it, so keep its last video frame visible. */
     void pause() {
         paused = true;
+        // Keep a frame before a secondary Activity stops this TextureView. Some TVs
+        // return a black bitmap from getBitmap() once the window has been paused.
+        if (heldBitmap == null && active && video.isAvailable() && video.getAlpha() > 0f) {
+            try {
+                Bitmap frame = video.getBitmap(960, 540);
+                if (frame != null) {
+                    heldBitmap = frame;
+                    heldFrame.setImageBitmap(frame);
+                    heldFrame.setVisibility(View.VISIBLE);
+                }
+            } catch (RuntimeException | OutOfMemoryError ignored) { }
+        }
         if (player != null && prepared && player.isPlaying()) player.pause();
     }
 
     Bitmap frameForBlur() {
-        if (!active || video.getVisibility() != View.VISIBLE || video.getAlpha() < 1f
-                || !video.isAvailable()) return null;
-        try { return video.getBitmap(192, 108); }
+        if (!active) return null;
+        try {
+            if (video.getVisibility() == View.VISIBLE && video.getAlpha() >= 1f
+                    && video.isAvailable()) return video.getBitmap(192, 108);
+            if (heldBitmap != null && !heldBitmap.isRecycled())
+                return Bitmap.createScaledBitmap(heldBitmap, 192, 108, true);
+            return null;
+        }
         catch (Exception | OutOfMemoryError ignored) { return null; }
     }
 

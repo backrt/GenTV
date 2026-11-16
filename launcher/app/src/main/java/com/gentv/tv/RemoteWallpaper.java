@@ -47,6 +47,8 @@ final class RemoteWallpaper {
     private final int width, height, dim;
     private final Bitmap.Config bitmapConfig;
     private final int chosenResource;
+    private final String selectedWallpaper;
+    private final File userVideoPreview;
     private final Runnable tick = () -> load(true);
     private volatile HttpURLConnection connection;
     private volatile boolean active, closed;
@@ -60,6 +62,8 @@ final class RemoteWallpaper {
         this.endpoint=endpoint;this.interval=interval;this.localTest=localTest;
         resources=ctx.getResources();this.localWallpaperPresent=localWallpaperPresent;
         chosenResource=BundledWallpapers.resource(ctx);
+        selectedWallpaper=BundledWallpapers.selected(ctx);
+        userVideoPreview=UserWallpaper.videoPreview(ctx);
         android.app.ActivityManager memory=ctx.getSystemService(android.app.ActivityManager.class);
         boolean lowRam=memory!=null && memory.isLowRamDevice();
         bitmapConfig=lowRam?Bitmap.Config.RGB_565:Bitmap.Config.ARGB_8888;
@@ -84,6 +88,10 @@ final class RemoteWallpaper {
         showingFallback=true;
         finishTransition();
         if(chosenResource==0 && localWallpaperPresent.getAsBoolean()) { image.setImageDrawable(null); return; }
+        if (UserWallpaper.isVideo(selectedWallpaper)) {
+            Bitmap still = BitmapFactory.decodeFile(userVideoPreview.getAbsolutePath());
+            if (still != null) { image.setImageBitmap(still); return; }
+        }
         try {
             Bitmap bitmap=decode(TvCloud.read(resources.openRawResource(
                     chosenResource==0?R.raw.wallpaper_default:chosenResource),MAX_IMAGE));
@@ -99,6 +107,7 @@ final class RemoteWallpaper {
     }
     Bitmap blurredFrame() {
         if (chosenResource==0 && showingFallback && localWallpaperPresent.getAsBoolean()) return null;
+        if (UserWallpaper.isVideo(selectedWallpaper)) return WallpaperBlur.fromFile(userVideoPreview);
         try {
             if (!showingFallback && !displayed.isEmpty())
                 return WallpaperBlur.fromBytes(cache.read(displayed));
@@ -111,7 +120,7 @@ final class RemoteWallpaper {
     void start() {
         if(closed || active)return;
         if(image.getDrawable()==null) showFallback();
-        if(endpoint.isEmpty() || chosenResource!=0)return;
+        if(endpoint.isEmpty() || !selectedWallpaper.isEmpty())return;
         active=true;generation++;
         load(shownAt!=0 && SystemClock.elapsedRealtime()-shownAt>=interval);
     }

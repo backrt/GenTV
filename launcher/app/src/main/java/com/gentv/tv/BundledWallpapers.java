@@ -9,15 +9,22 @@ final class BundledWallpapers {
     static final String[] IDS = {"", "classic", "cobalt", "teal", "indigo"};
     static final int[] IMAGES = {R.raw.wallpaper_default, R.raw.wallpaper_default,
             R.raw.wallpaper_glass_cobalt, R.raw.wallpaper_glass_teal, R.raw.wallpaper_glass_indigo};
+    static final int[] IMAGE_PREVIEWS = {R.raw.wallpaper_default_preview,
+            R.raw.wallpaper_default_preview, R.raw.wallpaper_glass_cobalt_preview,
+            R.raw.wallpaper_glass_teal_preview, R.raw.wallpaper_glass_indigo_preview};
     static final int[] TITLES = {R.string.wallpaper_follow_current, R.string.wallpaper_classic,
             R.string.wallpaper_cobalt, R.string.wallpaper_teal, R.string.wallpaper_indigo};
-    static final String[] MOTION_IDS = {"motion_blue", "motion_teal", "motion_indigo"};
+    static final String[] MOTION_IDS = {"motion_blue", "motion_teal", "motion_indigo",
+            "motion_cat", "motion_aquarium"};
     static final int[] MOTION_IMAGES = {R.raw.wallpaper_motion_blue_preview,
-            R.raw.wallpaper_motion_teal_preview, R.raw.wallpaper_motion_indigo_preview};
+            R.raw.wallpaper_motion_teal_preview, R.raw.wallpaper_motion_indigo_preview,
+            R.raw.wallpaper_motion_cat_preview, R.raw.wallpaper_motion_aquarium_preview};
     static final int[] MOTION_VIDEOS = {R.raw.wallpaper_motion_blue,
-            R.raw.wallpaper_motion_teal, R.raw.wallpaper_motion_indigo};
+            R.raw.wallpaper_motion_teal, R.raw.wallpaper_motion_indigo,
+            R.raw.wallpaper_motion_cat, R.raw.wallpaper_motion_aquarium};
     static final int[] MOTION_TITLES = {R.string.wallpaper_motion_blue,
-            R.string.wallpaper_motion_teal, R.string.wallpaper_motion_indigo};
+            R.string.wallpaper_motion_teal, R.string.wallpaper_motion_indigo,
+            R.string.wallpaper_motion_cat, R.string.wallpaper_motion_aquarium};
 
     private BundledWallpapers() { }
 

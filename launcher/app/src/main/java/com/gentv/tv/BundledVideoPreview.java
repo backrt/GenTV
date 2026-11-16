@@ -11,6 +11,8 @@ import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
 
+import java.io.File;
+
 /** One muted video surface for the personalization preview. Focus changes never wait for decoding. */
 final class BundledVideoPreview implements TextureView.SurfaceTextureListener {
     private final Context context;
@@ -22,6 +24,8 @@ final class BundledVideoPreview implements TextureView.SurfaceTextureListener {
     private MediaPlayer player;
     private int requestedResource;
     private int playingResource;
+    private File requestedFile;
+    private File playingFile;
     private int videoWidth;
     private int videoHeight;
     private boolean ready;
@@ -35,11 +39,12 @@ final class BundledVideoPreview implements TextureView.SurfaceTextureListener {
     }
 
     void select(int resource) {
-        if (closed || requestedResource == resource && player != null) return;
+        if (closed || requestedResource == resource && requestedFile == null && player != null) return;
         main.removeCallbacks(delayedStart);
         main.removeCallbacks(delayedStop);
         ready = false;
         requestedResource = resource;
+        requestedFile = null;
         video.animate().cancel();
         video.setAlpha(0f);
         if (resource == 0) {
@@ -56,10 +61,25 @@ final class BundledVideoPreview implements TextureView.SurfaceTextureListener {
         main.postDelayed(delayedStart, 160);
     }
 
+    void selectFile(File file) {
+        if (closed || file == null || !file.isFile()) { select(0); return; }
+        if (file.equals(requestedFile) && player != null) return;
+        main.removeCallbacks(delayedStart);
+        main.removeCallbacks(delayedStop);
+        ready = false;
+        requestedResource = 0;
+        requestedFile = file;
+        video.animate().cancel();
+        video.setAlpha(0f);
+        video.setVisibility(View.VISIBLE);
+        main.postDelayed(delayedStart, 160);
+    }
+
     void stop() {
         main.removeCallbacks(delayedStart);
         main.removeCallbacks(delayedStop);
         requestedResource = 0;
+        requestedFile = null;
         ready = false;
         release();
         video.animate().cancel();
@@ -75,19 +95,22 @@ final class BundledVideoPreview implements TextureView.SurfaceTextureListener {
     }
 
     private void stopIfStill() {
-        if (requestedResource == 0) { release(); video.setVisibility(View.GONE); }
+        if (requestedResource == 0 && requestedFile == null) { release(); video.setVisibility(View.GONE); }
     }
 
     private void startIfReady() {
         ready = true;
-        if (surface == null || !surface.isValid() || requestedResource == 0) return;
+        if (surface == null || !surface.isValid()
+                || requestedResource == 0 && requestedFile == null) return;
         if (player != null) release();
         MediaPlayer next = new MediaPlayer();
         player = next;
         playingResource = requestedResource;
+        playingFile = requestedFile;
         try {
             next.setSurface(surface);
-            try (AssetFileDescriptor source = context.getResources().openRawResourceFd(requestedResource)) {
+            if (requestedFile != null) next.setDataSource(requestedFile.getAbsolutePath());
+            else try (AssetFileDescriptor source = context.getResources().openRawResourceFd(requestedResource)) {
                 next.setDataSource(source.getFileDescriptor(), source.getStartOffset(), source.getLength());
             }
             next.setVolume(0f, 0f);
@@ -121,6 +144,7 @@ final class BundledVideoPreview implements TextureView.SurfaceTextureListener {
     private void release() {
         if (player != null) { player.release(); player = null; }
         playingResource = 0;
+        playingFile = null;
         videoWidth = 0;
         videoHeight = 0;
     }

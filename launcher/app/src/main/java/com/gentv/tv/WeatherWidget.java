@@ -12,6 +12,8 @@ import java.util.concurrent.Executors;
 /** Refreshes current weather only while Home is visible; keeps a short offline cache. */
 final class WeatherWidget {
     private static final long REFRESH_MS = 30 * 60_000L;
+    private static final long FAILED_RETRY_MS = 2 * 60_000L;
+    private static final int IMMEDIATE_RETRIES = 2;
     private static final long CACHE_MS = 3 * 60 * 60_000L;
     private final Activity activity;
     private final TextView label;
@@ -69,8 +71,10 @@ final class WeatherWidget {
         if (!active || closed || fetching || WeatherStore.city(activity).isEmpty()) return;
         long now = System.currentTimeMillis();
         long elapsed = now - WeatherStore.lastAttempt(activity);
-        if (elapsed >= 0 && elapsed < REFRESH_MS) {
-            main.postDelayed(tick, REFRESH_MS - elapsed);
+        long interval = WeatherStore.updated(activity) < WeatherStore.lastAttempt(activity)
+                ? FAILED_RETRY_MS : REFRESH_MS;
+        if (elapsed >= 0 && elapsed < interval) {
+            main.postDelayed(tick, interval - elapsed);
             return;
         }
         String city = WeatherStore.city(activity);
@@ -79,8 +83,13 @@ final class WeatherWidget {
         fetching = true;
         worker.execute(() -> {
             WeatherApi.Current result = null;
-            try { result = WeatherApi.current(latitude, longitude); }
-            catch (Exception ignored) { /* Keep the recent cached reading when offline. */ }
+            for (int attempt = 0; attempt <= IMMEDIATE_RETRIES && result == null; attempt++) {
+                try { result = WeatherApi.current(latitude, longitude); }
+                catch (Exception error) {
+                    android.util.Log.w("GenTV.Weather", "Current weather request failed (attempt "
+                            + (attempt + 1) + "/" + (IMMEDIATE_RETRIES + 1) + ")", error);
+                }
+            }
             WeatherApi.Current weather = result;
             main.post(() -> {
                 fetching = false;

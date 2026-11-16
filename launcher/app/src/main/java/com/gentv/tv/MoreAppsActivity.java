@@ -17,6 +17,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -49,8 +50,7 @@ import java.util.concurrent.Executors;
 /** Installed apps in Home's tile style, with the selected Home wallpaper behind the grid. */
 public final class MoreAppsActivity extends Activity {
     static final String EXTRA_HOME_PACKAGES = "com.gentv.tv.extra.HOME_PACKAGES";
-    private static final int COLUMNS = 5;
-
+    private static final float FOCUS_SCALE = 1.32f;
     private final ExecutorService loader = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final List<App> apps = new ArrayList<>();
@@ -61,6 +61,7 @@ public final class MoreAppsActivity extends Activity {
     private TextView empty;
     private Catalog adapter;
     private Config config;
+    private int columns;
     private PopupWindow actionPopup;
     private boolean destroyed;
 
@@ -69,14 +70,17 @@ public final class MoreAppsActivity extends Activity {
         final String label;
         final Drawable banner;
         final Drawable icon;
+        final int[] backdrop;
         final boolean leanback;
         boolean onHome;
 
-        App(ResolveInfo info, String label, Drawable banner, Drawable icon, boolean leanback, boolean onHome) {
+        App(ResolveInfo info, String label, Drawable banner, Drawable icon, int[] backdrop,
+                boolean leanback, boolean onHome) {
             this.info = info;
             this.label = label;
             this.banner = banner;
             this.icon = icon;
+            this.backdrop = backdrop;
             this.leanback = leanback;
             this.onHome = onHome;
         }
@@ -96,11 +100,18 @@ public final class MoreAppsActivity extends Activity {
         grid = findViewById(R.id.apps);
         count = findViewById(R.id.count);
         empty = findViewById(R.id.empty);
-        grid.setLayoutManager(new GridLayoutManager(this, COLUMNS));
+        columns = config.columns;
+        grid.setLayoutManager(new GridLayoutManager(this, columns));
         grid.setItemAnimator(null);
         grid.setClipChildren(false);
         grid.setClipToPadding(false);
-        grid.setPadding(dp(10), dp(12), dp(10), dp(20));
+        grid.setPadding(dp(10), dp(50), dp(10), dp(40));
+        grid.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            // Leave enough scroll range for the last row to settle at screen centre.
+            int endSpace = Math.max(dp(40), (bottom - top) / 2);
+            if (grid.getPaddingBottom() != endSpace)
+                grid.setPadding(grid.getPaddingLeft(), grid.getPaddingTop(), grid.getPaddingRight(), endSpace);
+        });
         grid.addItemDecoration(new RecyclerView.ItemDecoration() {
             @Override public void getItemOffsets(@NonNull Rect out, @NonNull View view,
                     @NonNull RecyclerView parent, @NonNull RecyclerView.State state) {
@@ -137,8 +148,10 @@ public final class MoreAppsActivity extends Activity {
                 String label;
                 try { label = Cards.cleanLabel(String.valueOf(info.loadLabel(pm)), pkg); }
                 catch (RuntimeException error) { label = pkg; }
-                Drawable banner = null;
-                if (!config.uniformTiles) {
+                ComponentName component = new ComponentName(pkg, info.activityInfo.name);
+                label = DesktopStore.name(this, component.flattenToShortString(), label);
+                Drawable banner = DesktopExtras.image(this, component.flattenToShortString());
+                if (banner == null && !config.uniformTiles) {
                     try { banner = info.activityInfo.loadBanner(pm); }
                     catch (RuntimeException ignored) { }
                     if (banner != null && !AppAdapter.isBannerShaped(banner.getIntrinsicWidth(), banner.getIntrinsicHeight()))
@@ -149,12 +162,13 @@ public final class MoreAppsActivity extends Activity {
                     try { icon = info.loadIcon(pm); }
                     catch (RuntimeException ignored) { }
                 }
-                ComponentName component = new ComponentName(pkg, info.activityInfo.name);
+                int[] backdrop = config.uniformTiles && banner == null
+                        ? AppAdapter.uniformTileColors(icon) : null;
                 boolean present = onHome != null ? onHome.contains(pkg)
                         : LibraryApps.visible(tv.contains(pkg), config.hiddenApps.contains(pkg),
                                 added.contains(pkg), removed.contains(pkg))
                         && !DesktopStore.hidden(this, component.flattenToShortString());
-                found.add(new App(info, label, banner, icon, tv.contains(pkg), present));
+                found.add(new App(info, label, banner, icon, backdrop, tv.contains(pkg), present));
             }
             Collator collator = Collator.getInstance();
             found.sort((a, b) -> {
@@ -222,7 +236,7 @@ public final class MoreAppsActivity extends Activity {
         int[] rootAt = new int[2];
         root.getLocationOnScreen(rootAt);
         cardBounds.offset(-rootAt[0], -rootAt[1]);
-        float scale = !config.animations ? 1f : config.advancedEffects ? 1.20f : 1.16f;
+        float scale = FOCUS_SCALE;
         cardBounds.inset(-Math.round(anchor.getWidth() * Math.max(0f, scale - anchor.getScaleX()) / 2f),
                 -Math.round(anchor.getHeight() * Math.max(0f, scale - anchor.getScaleY()) / 2f));
         int gap = dp(16), safe = dp(24), height = panel.getMeasuredHeight();
@@ -290,13 +304,12 @@ public final class MoreAppsActivity extends Activity {
         scrim.setOnClickListener(v -> popup.dismiss());
         popup.setOnDismissListener(() -> {
             root.removeView(scrim);
-            anchor.setSelected(false);
-            GlassView focus = (GlassView) anchor.getTag();
-            if (focus != null) focus.setAlpha(anchor.isFocused() ? 1f : 0f);
             if (blurred[0] != null) blurred[0].recycle();
             if (actionPopup == popup) actionPopup = null;
             anchor.post(() -> {
-                if (anchor.isAttachedToWindow() && anchor.isFocusable()) anchor.requestFocus();
+                if (anchor.isAttachedToWindow() && anchor.isFocusable()) {
+                    anchor.requestFocus();
+                }
             });
         });
         java.util.function.Consumer<Boolean> showMenu = copied -> {
@@ -307,9 +320,6 @@ public final class MoreAppsActivity extends Activity {
             }
             root.addView(scrim, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-            anchor.setSelected(true);
-            GlassView focus = (GlassView) anchor.getTag();
-            if (focus != null) focus.setAlpha(1f);
             popup.showAtLocation(root, Gravity.TOP | Gravity.LEFT, popupX, popupY);
             rows.getChildAt(0).post(() -> rows.getChildAt(0).requestFocusFromTouch());
             if (!copied) { snapshot.recycle(); return; }
@@ -351,6 +361,19 @@ public final class MoreAppsActivity extends Activity {
 
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
+    private void centerFocusedTile(View card) {
+        if (!card.isFocused() || actionPopup != null && actionPopup.isShowing()) return;
+        int[] at = new int[2];
+        card.getLocationOnScreen(at);
+        int[] rootAt = new int[2];
+        root.getLocationOnScreen(rootAt);
+        int distance = Math.round(at[1] + card.getHeight() / 2f
+                - (rootAt[1] + root.getHeight() / 2f));
+        if (Math.abs(distance) <= dp(2)) return;
+        grid.stopScroll();
+        grid.smoothScrollBy(0, distance);
+    }
+
     @Override protected void onPause() {
         super.onPause();
         if (actionPopup != null) actionPopup.dismiss();
@@ -375,63 +398,39 @@ public final class MoreAppsActivity extends Activity {
             float density = getResources().getDisplayMetrics().density;
             int inner = parent.getWidth() - parent.getPaddingLeft() - parent.getPaddingRight();
             if (inner <= 0) inner = getResources().getDisplayMetrics().widthPixels - dp(140);
-            int width = AppAdapter.tileWidthPx(inner, COLUMNS, density);
-            int height = AppAdapter.tileHeightPx(width);
+            int width = AppAdapter.tileWidthPx(inner, parent.getHeight(), columns, config.rowsBelowDock,
+                    config.dockTitle, config.dockRow, density);
             View card = item.findViewById(R.id.card);
-            ViewGroup.LayoutParams cardParams = card.getLayoutParams();
-            cardParams.width = width; cardParams.height = height;
-            card.setLayoutParams(cardParams);
-            TextView name = item.findViewById(R.id.name);
-            FrameLayout.LayoutParams nameParams = (FrameLayout.LayoutParams) name.getLayoutParams();
-            nameParams.width = width;
-            nameParams.topMargin = height + dp(10);
-            name.setLayoutParams(nameParams);
-            View icon = item.findViewById(R.id.icon);
-            FrameLayout.LayoutParams iconParams = (FrameLayout.LayoutParams) icon.getLayoutParams();
-            iconParams.width = iconParams.height = Math.round(height * 0.62f);
-            iconParams.bottomMargin = config.uniformTiles ? 0 : dp(12);
-            icon.setLayoutParams(iconParams);
+            AppAdapter.configureTile(item, width, config.dockRow, config.uniformTiles, density);
             AppAdapter.Holder holder = new AppAdapter.Holder(item, null, config.animations,
                     config.animations && config.advancedEffects, config.reducedMotion,
-                    config.alwaysShowNames ? 0.75f : 0f, config.focusOvershoot);
-            // Use the exact GlassView drawn over Home tiles. Keep it inside each item so RecyclerView
-            // scrolling and recycling cannot leave a detached 10dp focus dot on the screen.
-            float scale = !config.animations ? 1f : config.advancedEffects ? 1.20f : 1.16f;
-            int pad = dp(6);
-            int focusWidth = Math.round(width * scale) + 2 * pad;
-            int focusHeight = Math.round(height * scale) + 2 * pad;
-            GlassView focus = new GlassView(MoreAppsActivity.this, null);
-            focus.setStyle(config.glassStyle);
-            focus.setRadius(AppAdapter.cornerRadius(width, density) * scale);
-            focus.setAlpha(0f);
-            focus.setClickable(false);
-            focus.setFocusable(false);
-            FrameLayout.LayoutParams focusParams = new FrameLayout.LayoutParams(
-                    focusWidth, focusHeight, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            focusParams.topMargin = dp(8) + (height - focusHeight) / 2;
-            ((FrameLayout) item).addView(focus, 1, focusParams);
-            View.OnFocusChangeListener motion = card.getOnFocusChangeListener();
+                    config.alwaysShowNames ? 0.75f : 0f, config.focusOvershoot, FOCUS_SCALE);
+            card.setForeground(getDrawable(R.drawable.my_apps_focus));
+            View.OnFocusChangeListener tileFocus = card.getOnFocusChangeListener();
             card.setOnFocusChangeListener((view, focused) -> {
-                if (motion != null) motion.onFocusChange(view, focused);
-                focus.setAlpha(focused || view.isSelected() ? 1f : 0f);
+                tileFocus.onFocusChange(view, focused);
+                if (focused) view.post(() -> centerFocusedTile(view));
             });
-            card.setTag(focus);
             return holder;
         }
 
         @Override public void onBindViewHolder(@NonNull AppAdapter.Holder holder, int position) {
             App app = apps.get(position);
             holder.card.setSelected(false);
-            GlassView focus = (GlassView) holder.card.getTag();
-            if (focus != null) focus.setAlpha(holder.card.isFocused() ? 1f : 0f);
             holder.name.setText(app.label);
             holder.name.setVisibility(View.VISIBLE);
             holder.name.setAlpha(holder.card.isFocused() ? 1f : config.alwaysShowNames ? 0.75f : 0f);
-            holder.card.setScaleX(holder.card.isFocused() && config.animations
-                    ? config.advancedEffects ? 1.20f : 1.16f : 1f);
+            if (holder.card.isFocused())
+                holder.name.setTranslationY(AppAdapter.focusNameShiftPx(holder.card,
+                        getResources().getDisplayMetrics().density, FOCUS_SCALE));
+            holder.card.setScaleX(holder.card.isFocused()
+                    ? FOCUS_SCALE : 1f);
             holder.card.setScaleY(holder.card.getScaleX());
             holder.card.setBackground(app.banner != null && app.banner.getOpacity() == PixelFormat.OPAQUE
                     ? null : holder.cardBackground);
+            if (config.uniformTiles && app.banner == null)
+                holder.card.setBackground(new GradientDrawable(
+                        GradientDrawable.Orientation.TOP_BOTTOM, app.backdrop));
             if (app.banner != null) {
                 holder.banner.setImageDrawable(app.banner);
                 holder.banner.setVisibility(View.VISIBLE);
@@ -444,7 +443,6 @@ public final class MoreAppsActivity extends Activity {
                 holder.icon.setVisibility(View.VISIBLE);
                 holder.label.setText(app.label);
                 holder.label.setVisibility(config.uniformTiles ? View.GONE : View.VISIBLE);
-                holder.label.setTextColor(0xFFFFFFFF);
             }
             holder.card.setOnClickListener(v -> open(app));
             holder.card.setOnLongClickListener(v -> { showActions(app, v); return true; });

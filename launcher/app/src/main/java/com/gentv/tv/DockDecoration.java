@@ -143,6 +143,13 @@ public class DockDecoration extends RecyclerView.ItemDecoration {
             rect.right = Math.min(rect.right, parent.getWidth() - density);
         }
         rect.bottom += namesRoom;
+        // Give the first-screen dock a little more breathing room without moving the tiles.
+        rect.inset(-3f, -3f);
+        radius += 3f;
+        if (singleRow) {
+            rect.left = Math.max(rect.left, density);
+            rect.right = Math.min(rect.right, parent.getWidth() - density);
+        }
         if (lightGlass && (rect.top != shaderTop || rect.bottom != shaderBottom)) {
             // The pills' glass (pill_bg: white, 18% fading to 8%), a little fainter over this much larger area.
             band.setShader(new LinearGradient(0, rect.top, 0, rect.bottom, 0x40FFFFFF, 0x16FFFFFF,

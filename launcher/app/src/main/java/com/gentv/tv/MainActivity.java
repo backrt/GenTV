@@ -59,12 +59,14 @@ import android.text.style.ForegroundColorSpan;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.SoundEffectConstants;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.animation.AnimationUtils;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LayoutAnimationController;
 import android.widget.FrameLayout;
@@ -73,6 +75,7 @@ import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
 import android.widget.PopupWindow;
 import android.widget.TextView;
+import android.widget.TextClock;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -130,7 +133,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private long settingsRevision;
     private final ScreensaverIdle screensaverIdle = new ScreensaverIdle();
     private int screensaverMinutes;
-    private boolean screensaverOpening;
+    private boolean inScreensaver;
+    private boolean screensaverExiting;
+    private TextClock screensaverClock;
+    private View focusBeforeScreensaver;
+    private final Map<View, Integer> screensaverHidden = new HashMap<>();
+    private final Map<View, Float> screensaverAlphas = new HashMap<>();
+    private final Map<View, Float> screensaverTranslations = new HashMap<>();
+    private ValueAnimator screensaverTransition;
+    private float screensaverProgress;
     private final Runnable showIdleScreensaver = () -> {
         if (screensaverIdle.due(android.os.SystemClock.elapsedRealtime())) openScreensaver();
     };
@@ -161,9 +172,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private final ExecutorService wallpaperBlurWorker = Executors.newSingleThreadExecutor();
     private final Runnable blurRefresh = new Runnable() {
         @Override public void run() {
-            if (!referenceHome || shelfMode || isDestroyed()) return;
+            if (!referenceHome || shelfMode || isDestroyed() || videoWallpaper.isActive()) return;
             requestWallpaperBlur();
-            handler.postDelayed(this, videoWallpaper.isActive() ? 1_500L : 30_000L);
+            handler.postDelayed(this, 30_000L);
         }
     };
     private int blurGeneration;
@@ -1122,7 +1133,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             return;
         }
         headerResumed = true;
-        screensaverOpening = false;
+        if (inScreensaver) finishScreensaver();
         IntentFilter signalFilter = new IntentFilter(WifiManager.RSSI_CHANGED_ACTION);
         if (android.os.Build.VERSION.SDK_INT >= 33) registerReceiver(signalReceiver,signalFilter,Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(signalReceiver,signalFilter);
@@ -1161,10 +1172,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         wallpaperPlayer.start();
         remoteWallpaper.start();
         videoWallpaper.start();
+        if (referenceHome && !shelfMode) videoWallpaper.pause();
         WallpaperBackdrop.prepare(this);
         if (referenceHome && !shelfMode) {
-            requestWallpaperBlur();
-            handler.postDelayed(blurRefresh, videoWallpaper.isActive() ? 1_500L : 30_000L);
+            // This Activity keeps its second-screen blur while another page is open.
+            // A restarted video surface may still be blank here, so do not replace it
+            // until the user returns to the first screen and the video has rendered.
+            if (!videoWallpaper.isActive()) {
+                requestWallpaperBlur();
+                handler.postDelayed(blurRefresh, 30_000L);
+            }
         }
         weatherWidget.start();
         handler.postDelayed(minuteTick, MINUTE_MS);
@@ -1333,7 +1350,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void restartIdleScreensaver() {
         if (root == null) return;
         root.removeCallbacks(showIdleScreensaver);
-        if (!headerResumed || !hasWindowFocus()) { screensaverIdle.pause(); return; }
+        if (!headerResumed || !hasWindowFocus() || inScreensaver) { screensaverIdle.pause(); return; }
         screensaverIdle.restart(android.os.SystemClock.elapsedRealtime(), screensaverMinutes);
         long remaining = screensaverIdle.remaining(android.os.SystemClock.elapsedRealtime());
         if (remaining >= 0) root.postDelayed(showIdleScreensaver, remaining);
@@ -1341,6 +1358,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     protected void onPause() {
+        if (inScreensaver) finishScreensaver();
         if (cloudSessionStart != 0) { TvCloud.session(this, (android.os.SystemClock.elapsedRealtime() - cloudSessionStart) / 1000); cloudSessionStart = 0; }
         super.onPause();
         if(headerResumed) unregisterReceiver(signalReceiver);
@@ -1351,7 +1369,21 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         endReorder();   // Home or another app while reordering keeps the order so far
         wallpaperPlayer.stop();
         remoteWallpaper.stop();
+        // The next Activity reads this backdrop during its onCreate. Capture the current
+        // video frame before pausing, rather than falling back to the video's still preview.
+        Bitmap videoFrame = videoWallpaper.frameForBlur();
         videoWallpaper.pause();
+        if (videoFrame != null) {
+            try {
+                Bitmap backdrop = WallpaperBlur.fromFrame(videoFrame);
+                if (backdrop != null) {
+                    WallpaperBackdrop.fromHome(this, backdrop);
+                    backdrop.recycle();
+                }
+            } catch (RuntimeException | OutOfMemoryError error) {
+                if (!videoFrame.isRecycled()) videoFrame.recycle();
+            }
+        }
         weatherWidget.stop();
         if (shelfTransition != null) {
             ValueAnimator running = shelfTransition;
@@ -1470,6 +1502,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      */
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
+        if (inScreensaver) {
+            if (event.getAction() == KeyEvent.ACTION_UP) closeScreensaver();
+            return true;
+        }
         restartIdleScreensaver();
         // Vendor keys (TCL Netflix button, 4062) never reach the key services, only the focused window.
         if (event.getKeyCode() >= 1000 && RemoteKeys.handle(this, event, homeAppKeys.get(event.getKeyCode()), null)) return true;
@@ -1802,7 +1838,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     public void onBackPressed() {
-        // Back first returns focus to the first tile, then opens the screensaver.
+        if (inScreensaver) { closeScreensaver(); return; }
+        // Any app in the first visible row can open the screensaver with one Back press.
+        if (referenceHome && shelfMode && !shelfTransitioning && !reordering) {
+            openScreensaver();
+            return;
+        }
+        // From later rows, Back returns to the first row before opening the screensaver.
         GridLayoutManager layout = (GridLayoutManager) grid.getLayoutManager();
         if (!reordering && appLibrary == null && layout != null && adapter.appCount() > 0
                 && focusedTilePosition() != 0) {
@@ -1818,28 +1860,133 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private void openScreensaver() {
-        if (!headerResumed || !hasWindowFocus() || screensaverOpening || reordering
+        if (!headerResumed || !hasWindowFocus() || inScreensaver || reordering
                 || appLibrary != null
                 || (openPopup != null && openPopup.isShowing())
                 || (cardPrompt != null && cardPrompt.isShowing())) return;
-        screensaverOpening = true;
+        inScreensaver = true;
         root.removeCallbacks(showIdleScreensaver);
         screensaverIdle.pause();
-        android.graphics.Bitmap frame = android.graphics.Bitmap.createBitmap(
-                Math.max(1, root.getWidth()), Math.max(1, root.getHeight()), android.graphics.Bitmap.Config.ARGB_8888);
-        try {
-            android.view.PixelCopy.request(getWindow(), frame, result -> {
-                if (!headerResumed || !hasWindowFocus() || isFinishing() || isDestroyed()) {
-                    frame.recycle(); screensaverOpening = false; return;
-                }
-                if (result == android.view.PixelCopy.SUCCESS) AerialScreensaverActivity.setEntryFrame(frame);
-                else { frame.recycle(); AerialScreensaverActivity.setEntryFrame(null); }
-                startActivity(new Intent(this, AerialScreensaverActivity.class));
-                AerialScreensaverActivity.enterTransition(this);
-            }, handler);
-        } catch (IllegalArgumentException unavailable) {
-            frame.recycle(); screensaverOpening = false; restartIdleScreensaver();
+        focusBeforeScreensaver = getCurrentFocus();
+        hideForScreensaver(findViewById(R.id.heroArt));
+        hideForScreensaver(findViewById(R.id.ambient));
+        hideForScreensaver(findViewById(R.id.racePanel));
+        hideForScreensaver(findViewById(R.id.heroScrim));
+        hideForScreensaver(blurredWallpaper);
+        hideForScreensaver(hero);
+        hideForScreensaver(shelfInfo);
+        hideForScreensaver((View) grid.getParent().getParent());
+        hideForScreensaver(glass);
+        screensaverClock = new TextClock(this);
+        screensaverClock.setFormat12Hour("HH:mm");
+        screensaverClock.setFormat24Hour("HH:mm");
+        screensaverClock.setTextColor(Color.WHITE);
+        screensaverClock.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        screensaverClock.setShadowLayer(3 * density, 0, density, 0x99000000);
+        screensaverClock.setFocusable(false);
+        screensaverClock.setAlpha(0f);
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.START);
+        params.topMargin = Math.round(48 * density);
+        params.leftMargin = Math.round(68 * density);
+        root.addView(screensaverClock, params);
+        animateScreensaverTo(1f);
+    }
+
+    private void hideForScreensaver(View view) {
+        if (view == null || screensaverHidden.containsKey(view)) return;
+        screensaverHidden.put(view, view.getVisibility());
+        screensaverAlphas.put(view, view.getAlpha());
+        screensaverTranslations.put(view, view.getTranslationY());
+    }
+
+    private void closeScreensaver() {
+        if (!inScreensaver || screensaverExiting) return;
+        screensaverExiting = true;
+        animateScreensaverTo(0f);
+    }
+
+    private void animateScreensaverTo(float target) {
+        if (screensaverTransition != null) {
+            ValueAnimator previous = screensaverTransition;
+            screensaverTransition = null;
+            previous.cancel();
         }
+        if (!animations || reducedMotion || !ValueAnimator.areAnimatorsEnabled()) {
+            setScreensaverProgress(target);
+            if (target == 0f) finishScreensaver();
+            return;
+        }
+        ValueAnimator animation = ValueAnimator.ofFloat(screensaverProgress, target);
+        screensaverTransition = animation;
+        animation.setDuration(Math.round((target == 1f ? 520 : 480)
+                * Math.abs(target - screensaverProgress)));
+        animation.setInterpolator(new AccelerateDecelerateInterpolator());
+        animation.addUpdateListener(value -> setScreensaverProgress((float) value.getAnimatedValue()));
+        animation.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator ended) {
+                if (screensaverTransition != ended) return;
+                screensaverTransition = null;
+                setScreensaverProgress(target);
+                if (target == 0f) finishScreensaver();
+            }
+        });
+        animation.start();
+    }
+
+    private void setScreensaverProgress(float progress) {
+        screensaverProgress = progress;
+        float uiProgress = Math.min(1f, progress / 0.82f);
+        float clockProgress = Math.max(0f, Math.min(1f, (progress - 0.22f) / 0.78f));
+        for (Map.Entry<View, Integer> entry : screensaverHidden.entrySet()) {
+            View view = entry.getKey();
+            if (entry.getValue() != View.VISIBLE) continue;
+            view.setVisibility(progress >= 1f ? View.INVISIBLE : View.VISIBLE);
+            view.setAlpha(screensaverAlphas.get(view) * (1f - uiProgress));
+            view.setTranslationY(screensaverTranslations.get(view) - 12 * density * uiProgress);
+        }
+        if (screensaverClock != null) {
+            screensaverClock.setAlpha(clockProgress);
+            screensaverClock.setTranslationY(8 * density * (1f - clockProgress));
+        }
+    }
+
+    private void finishScreensaver() {
+        if (screensaverTransition != null) {
+            ValueAnimator running = screensaverTransition;
+            screensaverTransition = null;
+            running.cancel();
+        }
+        if (screensaverClock != null) root.removeView(screensaverClock);
+        screensaverClock = null;
+        for (Map.Entry<View, Integer> entry : screensaverHidden.entrySet()) {
+            entry.getKey().setVisibility(entry.getValue());
+            entry.getKey().setAlpha(screensaverAlphas.get(entry.getKey()));
+            entry.getKey().setTranslationY(screensaverTranslations.get(entry.getKey()));
+        }
+        screensaverHidden.clear();
+        screensaverAlphas.clear();
+        screensaverTranslations.clear();
+        screensaverProgress = 0f;
+        screensaverExiting = false;
+        inScreensaver = false;
+        if (focusBeforeScreensaver != null) focusBeforeScreensaver.requestFocus();
+        focusBeforeScreensaver = null;
+        restartIdleScreensaver();
+    }
+
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        if (inScreensaver) {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) closeScreensaver();
+            return true;
+        }
+        return super.dispatchTouchEvent(event);
+    }
+
+    @Override public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (inScreensaver) { closeScreensaver(); return true; }
+        return super.dispatchGenericMotionEvent(event);
     }
 
     // ---- glass highlight -------------------------------------------------------------------------
@@ -1986,6 +2133,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         handler.removeCallbacks(blurRefresh);
         if (shelf) {
+            videoWallpaper.start();
             blurGeneration++;
             blurredWallpaper.animate().cancel();
             if (animations && !reducedMotion)
@@ -1998,7 +2146,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         } else {
             blurredWallpaper.setVisibility(View.VISIBLE);
             requestWallpaperBlur();
-            handler.postDelayed(blurRefresh, videoWallpaper.isActive() ? 1_500L : 30_000L);
+            videoWallpaper.pause();
+            handler.postDelayed(blurRefresh, 30_000L);
         }
     }
 
@@ -2026,12 +2175,23 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         gridClock.setVisibility(View.VISIBLE);
         blurredWallpaper.animate().cancel();
         blurredWallpaper.setVisibility(View.VISIBLE);
-        if (toShelf) blurGeneration++;
-        else requestWallpaperBlur();
+        if (toShelf) {
+            blurGeneration++;
+            videoWallpaper.start();
+        } else {
+            requestWallpaperBlur();
+            videoWallpaper.pause();
+        }
         if (dockDecoration != null) dockDecoration.setBandVisible(dockBandConfigured);
         glass.animate().cancel();
         glass.setAlpha(0f);
         glassShown = false;
+        // Keep focus on a tile throughout the scroll. Otherwise RecyclerView may
+        // recycle the departing tile and Android briefly moves focus to the Wi-Fi pill.
+        if (holder != null) {
+            View targetCard = holder.itemView.findViewById(R.id.card);
+            if (targetCard != null) targetCard.requestFocus();
+        }
         setShelfProgress(toShelf ? 1f : 0f);
         final int[] moved = {0};
         ValueAnimator animation = ValueAnimator.ofFloat(0f, 1f);
@@ -2054,7 +2214,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 shelfInfo.setVisibility(toShelf ? View.VISIBLE : View.GONE);
                 gridClock.setVisibility(toShelf ? View.GONE : View.VISIBLE);
                 if (toShelf) blurredWallpaper.setVisibility(View.GONE);
-                else handler.postDelayed(blurRefresh, videoWallpaper.isActive() ? 1_500L : 30_000L);
+                else handler.postDelayed(blurRefresh, 30_000L);
                 if (dockDecoration != null) dockDecoration.setBandVisible(toShelf && dockBandConfigured);
                 focusTile(target);
             }
@@ -2076,13 +2236,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private void requestWallpaperBlur() {
         int generation = ++blurGeneration;
+        boolean videoActive = videoWallpaper.isActive();
         Bitmap videoFrame = videoWallpaper.frameForBlur();
         wallpaperBlurWorker.execute(() -> {
             Bitmap bitmap = null;
             try {
                 bitmap = videoFrame == null ? null : WallpaperBlur.fromFrame(videoFrame);
-                if (bitmap == null) bitmap = remoteWallpaper.blurredFrame();
-                if (bitmap == null) bitmap = wallpaperPlayer.blurredFrame();
+                if (videoActive) {
+                    if (bitmap == null) bitmap = WallpaperBackdrop.current(this);
+                } else {
+                    if (bitmap == null) bitmap = remoteWallpaper.blurredFrame();
+                    if (bitmap == null) bitmap = wallpaperPlayer.blurredFrame();
+                }
             } catch (Exception | OutOfMemoryError ignored) {
                 if (videoFrame != null && !videoFrame.isRecycled()) videoFrame.recycle();
             }

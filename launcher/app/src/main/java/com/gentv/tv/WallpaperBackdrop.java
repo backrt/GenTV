@@ -91,6 +91,8 @@ final class WallpaperBackdrop {
                 ? cached.copy(Bitmap.Config.ARGB_8888, false) : null;
     }
 
+    static Bitmap current(Context context) { return copy(key(context)); }
+
     private static void show(Activity activity, View target, Bitmap bitmap, boolean image, boolean overlay) {
         if (image) {
             ((ImageView) target).setImageBitmap(bitmap);
@@ -110,6 +112,9 @@ final class WallpaperBackdrop {
         File directory = Config.dir(context);
         File local = directory == null ? null : new File(directory, Config.WALLPAPER_NAME);
         String file = local == null ? "" : local.lastModified() + ":" + local.length();
+        if (UserWallpaper.isImage(selected)) local = UserWallpaper.image(context);
+        if (UserWallpaper.isVideo(selected)) local = UserWallpaper.videoPreview(context);
+        if (local != null) file += ':' + local.lastModified() + ":" + local.length();
         return selected + ':' + revision + ':' + file;
     }
 
@@ -120,6 +125,10 @@ final class WallpaperBackdrop {
             if (BundledWallpapers.MOTION_IDS[index].equals(selected))
                 resource = BundledWallpapers.MOTION_IMAGES[index];
         try {
+            if (UserWallpaper.isImage(selected))
+                return WallpaperBlur.fromFile(UserWallpaper.image(context));
+            if (UserWallpaper.isVideo(selected))
+                return WallpaperBlur.fromFile(UserWallpaper.videoPreview(context));
             Config config = Config.load(context);
             if (resource == 0 && config.wallpaper != null) {
                 Bitmap local = WallpaperBlur.fromFile(config.wallpaper);

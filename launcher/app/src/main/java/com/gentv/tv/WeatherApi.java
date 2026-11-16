@@ -54,8 +54,8 @@ final class WeatherApi {
 
     private static JSONObject get(String address) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) new URL(address).openConnection();
-        connection.setConnectTimeout(5_000);
-        connection.setReadTimeout(8_000);
+        connection.setConnectTimeout(10_000);
+        connection.setReadTimeout(12_000);
         connection.setInstanceFollowRedirects(false);
         connection.setRequestProperty("User-Agent", "GenTV/" + BuildConfig.VERSION_NAME);
         try {

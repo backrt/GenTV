@@ -99,7 +99,22 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     private final Map<String, Entry> folderApps = new HashMap<>();
 
-    static final float FOCUS_SCALE = 1.10f;
+    static final float FOCUS_SCALE = 1.25f;
+    static float focusScale(boolean animations, boolean advancedEffects) {
+        // Disabling motion removes the transition, not the visible focus size.
+        return FOCUS_SCALE;
+    }
+    static float focusNameShiftPx(View card, float density) {
+        return focusNameShiftPx(card, density, FOCUS_SCALE);
+    }
+
+    static float focusNameShiftPx(View card, float density, float scale) {
+        // Keep the external app name below the enlarged card and its glass rim.
+        float shift = Math.max(4f * density,
+                card.getHeight() * (scale - 1f) / 2f + 2f * density);
+        // Home's second-screen rows sit close together; lift their focused name clear of the next tile.
+        return scale <= FOCUS_SCALE ? Math.max(2f * density, shift - 8f * density) : shift;
+    }
     /** Design size of a tile (dp); tiles shrink from here when the columns don't fit, see tileWidthPx. */
     static final float DESIGN_W_DP = 180f, DESIGN_H_DP = 101f;
 
@@ -111,7 +126,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         int design = Math.round(DESIGN_W_DP * density);
         if (innerWidthPx <= 0 || columns <= 0) return design;
         int cell = innerWidthPx / columns;
-        int fit = (int) ((cell - 12 * density) / FOCUS_SCALE);
+        // Keep the large tiles in 4/5-column layouts; narrower layouts need room for the 1.25x focus.
+        int fit = (int) ((cell - 12 * density) / (columns > 5 ? FOCUS_SCALE : 1.10f));
         return Math.max(Math.round(80 * density), Math.min(design, fit));
     }
 
@@ -471,7 +487,16 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         float density = parent.getResources().getDisplayMetrics().density;
         int width = parent.getWidth() > 0 ? parent.getWidth() : parent.getMeasuredWidth();
         int inner = width - parent.getPaddingLeft() - parent.getPaddingRight();
-        int w = tileWidthPx(inner, parent.getHeight(), dockSize, rowsBelowDock, dockTitle, dockRow, density), h = tileHeightPx(w);
+        int w = tileWidthPx(inner, parent.getHeight(), dockSize, rowsBelowDock, dockTitle, dockRow, density);
+        configureTile(v, w, dockRow, uniformTiles, density);
+        // A sideways row would stretch a match_parent item across the whole screen: give it a grid column's width.
+        if (singleRow) v.getLayoutParams().width = inner / dockSize;
+        return new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot);
+    }
+
+    /** Identical card, icon, and external label measurements for Home and My Apps. */
+    static void configureTile(View v, int w, boolean dockRow, boolean uniformTiles, float density) {
+        int h = tileHeightPx(w);
         View card = v.findViewById(R.id.card);
         ViewGroup.LayoutParams cardLp = card.getLayoutParams();
         cardLp.width = w;
@@ -488,8 +513,6 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             v.setPadding(v.getPaddingLeft(), pad, v.getPaddingRight(), pad);
         }
         name.setLayoutParams(nameLp);
-        // A sideways row would stretch a match_parent item across the whole screen: give it a grid column's width.
-        if (singleRow) v.getLayoutParams().width = inner / dockSize;
         if (uniformTiles) {
             // tvOS-style tile: a large centred mark, no caption inside the card.
             View icon = v.findViewById(R.id.icon);
@@ -508,7 +531,6 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             View label = v.findViewById(R.id.label);
             label.setPadding(label.getPaddingLeft(), label.getPaddingTop(), label.getPaddingRight(), Math.round(4f * density));
         }
-        return new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot);
     }
 
     @Override
@@ -537,8 +559,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         boolean focused = h.card.isFocused();   // a rebind after reload() can hit the focused tile
         h.restScale = dockRow && (singleRow || position < dockSize) ? 1.06f : 1f;
         h.name.setAlpha(focused ? 1f : restNameAlpha);
-        h.card.setScaleX(focused && animations ? focusScale() : h.restScale);
-        h.card.setScaleY(focused && animations ? focusScale() : h.restScale);
+        if (focused) h.name.setTranslationY(focusNameShiftPx(h.card, ctx.getResources().getDisplayMetrics().density));
+        h.card.setScaleX(focused ? focusScale() : h.restScale);
+        h.card.setScaleY(focused ? focusScale() : h.restScale);
         h.card.setTranslationY(focused && advancedEffects ? -4f * ctx.getResources().getDisplayMetrics().density : 0f);
         h.card.setTranslationZ(focused && advancedEffects ? 8f * ctx.getResources().getDisplayMetrics().density : 0f);
         h.banner.setScaleX(focused && advancedEffects ? 1.035f : 1f);
@@ -547,7 +570,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // nothing on every frame; keep it under banners with transparent parts and under icon tiles.
         h.card.setBackground(e.banner != null && e.banner.getOpacity() == PixelFormat.OPAQUE ? null : h.cardBackground);
         if (uniformTiles && e.banner == null) {
-            if (e.backdrop == null) e.backdrop = backdrop(e.icon, ambientColorAt(position));
+            if (e.backdrop == null) e.backdrop = uniformTileColors(e.icon);
             h.card.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop));
         }
         if (e.banner != null) {
@@ -758,7 +781,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     float focusScale() {
-        return !animations ? 1f : advancedEffects ? 1.20f : 1.16f;
+        return focusScale(animations, advancedEffects);
     }
 
     /** A vivid colour sampled from the app's banner (or icon), cached per entry; a card's accent when it set one. */
@@ -773,6 +796,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     /** Share of the tile height the icon takes in uniform_tiles mode (onCreateViewHolder). */
     private static final float ICON_SHARE = 0.62f;
+
+    static int[] uniformTileColors(Drawable icon) {
+        return backdrop(icon, dominantColor(icon));
+    }
 
     /**
      * The colour covering most of an icon, for a card that should read as that app: a small saturated badge
@@ -979,10 +1006,16 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         /** Alpha of the name while the tile is not focused (always_show_names). */
         final float restNameAlpha;
         final boolean overshoot;
+        final float focusScaleOverride;
         float restScale = 1f;
 
         Holder(View v, TileListener listener, boolean animations, boolean advancedEffects,
                boolean reducedMotion, float restNameAlpha, boolean overshoot) {
+            this(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, overshoot, 0f);
+        }
+
+        Holder(View v, TileListener listener, boolean animations, boolean advancedEffects,
+               boolean reducedMotion, float restNameAlpha, boolean overshoot, float focusScaleOverride) {
             super(v);
             card = v.findViewById(R.id.card);
             cardBackground = card.getBackground();
@@ -995,6 +1028,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             this.reducedMotion = reducedMotion;
             this.restNameAlpha = restNameAlpha;
             this.overshoot = overshoot;
+            this.focusScaleOverride = focusScaleOverride;
 
             final float density = v.getResources().getDisplayMetrics().density;
             card.setOutlineProvider(new ViewOutlineProvider() {
@@ -1018,17 +1052,19 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                 view.animate().cancel();
                 banner.animate().cancel();
                 name.animate().cancel();
-                float scale = !animations ? 1f : advancedEffects ? 1.20f : 1.16f;
+                float scale = focusScaleOverride > 0f ? focusScaleOverride
+                        : focusScale(animations, advancedEffects);
                 float s = focused ? scale : restScale;
+                float nameShift = focusNameShiftPx(view, density, scale);
                 if (!animations) {
-                    view.setScaleX(restScale);
-                    view.setScaleY(restScale);
+                    view.setScaleX(s);
+                    view.setScaleY(s);
                     view.setTranslationY(0f);
                     view.setTranslationZ(0f);
                     banner.setScaleX(1f);
                     banner.setScaleY(1f);
                     name.setAlpha(focused ? 1f : restNameAlpha);
-                    name.setTranslationY(0f);
+                    name.setTranslationY(focused ? nameShift : 0f);
                 } else if (reducedMotion) {
                     // A short zoom with no hardware layer: building a layer for so short an animation costs more
                     // frames than it saves. The name just appears instead of fading.
@@ -1042,7 +1078,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                     // Same place as the full motion's slide ends: the layout's -6dp is only its starting point, and
                     // left there the name overlaps the zoomed tile.
                     // Only on focus: snapping it back to -6dp while it fades out would jump it up over the tile.
-                    if (focused) name.setTranslationY(density * 4f);
+                    name.setTranslationY(focused ? nameShift : 0f);
                 } else {
                     view.animate().scaleX(s).scaleY(s)
                             .translationY(focused && advancedEffects ? -4f * density : 0f)
@@ -1056,7 +1092,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
                                 .setDuration(280).start();
                     }
                     name.animate().alpha(focused ? 1f : restNameAlpha)
-                            .translationY(focused ? density * 4f : -density * 6f)
+                            .translationY(focused ? nameShift : -density * 6f)
                             .setDuration(220).start();
                 }
                 int pos = getBindingAdapterPosition();
