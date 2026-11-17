@@ -24,8 +24,10 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
@@ -65,6 +67,7 @@ import android.view.ViewTreeObserver;
 import android.view.Window;
 import android.view.animation.AnimationUtils;
 import android.view.animation.AccelerateDecelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.LayoutAnimationController;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -110,6 +113,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
 
     private static final int LAUNCHER_SETTINGS_REQUEST = 42;
+    private static final int MORE_APPS_REQUEST = 43;
     /** Sent by QuickSettingsActivity: open Launcher settings from here so Home rebuilds when they close. */
     static final String ACTION_LAUNCHER_SETTINGS = "com.gentv.tv.action.LAUNCHER_SETTINGS";
     /** The system input switcher, forwarded here by InputsRequestActivity while handle_view_inputs is on. */
@@ -159,6 +163,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private AppAdapter adapter;
     private RecyclerView grid;
+    private DockDecoration dockDecoration;
+    private boolean dockBandConfigured;
     private FrameLayout root;
     private com.gentv.tv.pond.PondSurface pond;
     private final List<View> pondButtons = new ArrayList<>();
@@ -170,6 +176,23 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private final ExecutorService wallpaperBlurWorker = Executors.newSingleThreadExecutor();
     private int wallpaperBlurGeneration;
     private boolean wallpaperBlurred;
+    private final Runnable blurRefresh = new Runnable() {
+        @Override public void run() {
+            if (!referenceHome || shelfMode || isDestroyed() || videoWallpaper.isActive()) return;
+            requestWallpaperBlur();
+            handler.postDelayed(this, 30_000L);
+        }
+    };
+    private int blurGeneration;
+    private boolean referenceHome;
+    private boolean shelfMode = true;
+    private boolean shelfTransitioning;
+    private float shelfProgress;
+    private ValueAnimator shelfTransition;
+    private static final long SHELF_TRANSITION_MS = 340L;
+    private View shelfInfo;
+    private TextView shelfLunarDate;
+    private View gridClock;
     private GlassView glass;
     private View ambient;
     private TextView heroName;
@@ -442,7 +465,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         advancedEffects = cfg.animations && cfg.advancedEffects;
         reducedMotion = cfg.reducedMotion;
         dockRow = cfg.dockRow;
+        dockBandConfigured = cfg.dockBand;
         singleRow = cfg.singleRow;
+        referenceHome = cfg.cinematicHome && dockRow && !singleRow
+                && DesktopMode.current(this) != DesktopMode.POND;
         focusOvershoot = cfg.focusOvershoot;
         festival = cfg.festival;
         festive = festival.active(LocalDate.now());
@@ -465,10 +491,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         coocaaSources = cfg.coocaaSources;
 
         root = findViewById(R.id.root);
-        root.setBackgroundColor(cfg.backgroundColor);
-        // root fills the window with an opaque colour (Config keeps background_color opaque), so the window's own
-        // black under it is a second full-screen fill on every frame for nothing. The starting window still uses
-        // the theme's background, so launch looks the same.
+        blurredWallpaper = findViewById(R.id.blurredWallpaper);
+        shelfInfo = findViewById(R.id.shelfInfo);
+        // The full-screen grid container is transparent but still receives taps; keep the weather
+        // shortcut above it so selecting the city works with touch and air-mouse remotes.
+        root.bringChildToFront(shelfInfo);
+        shelfLunarDate = findViewById(R.id.shelfLunarDate);
+        gridClock = findViewById(R.id.gridClock);
+        if (!referenceHome) {
+            shelfInfo.setVisibility(View.GONE);
+        }
+        // RemoteWallpaper installs the bundled default image synchronously when no wallpaper was chosen.
+        // Keep Home's root transparent so a theme colour never replaces that wallpaper between panels.
+        root.setBackground(null);
         getWindow().setBackgroundDrawable(null);
         sky = findViewById(R.id.sky);
         sky.setIntensity(cfg.skyIntensity);
@@ -493,7 +528,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
         }
         if (pond == null) setUpWallpapers(cfg);
-        TextView weatherSummary = findViewById(R.id.weatherSummary);
+        TextView weatherSummary = findViewById(referenceHome ? R.id.weather : R.id.weatherSummary);
         weatherWidget = new WeatherWidget(this, weatherSummary);
         weatherSummary.setOnClickListener(v -> startActivity(new Intent(this, WeatherSettingsActivity.class)));
         glass = findViewById(R.id.glass);
@@ -519,10 +554,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         heroDotsShown = cfg.cinematicDots;
         cinematicWhiteFocus = cfg.cinematicWhiteFocus;
         heroArtAlpha = pond == null ? cfg.cinematicArt / 100f : 0f;
+        if (referenceHome) heroArtAlpha = Math.max(heroArtAlpha, 0.7f);
         if (cinematic) setUpCinematicShelf(cfg.cinematicScrim);
         // dock_title false: the name above the dock (and the cinematic lines under it) never shows; the glow
         // still follows the dock.
         if (!cfg.dockTitle) hero.setVisibility(View.GONE);
+        if (referenceHome) hero.setVisibility(View.GONE);
         greeting = findViewById(R.id.greeting);
         clockBlock = findViewById(R.id.leftBlock);
         greetingColor = greeting.getCurrentTextColor();
@@ -581,6 +618,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         hiddenApps = new HashSet<>(cfg.hiddenApps);
 
         grid = findViewById(R.id.grid);
+        // Leave scrollable room below the last app row so the second screen can rise to
+        // the top of the TV even when only a few apps are installed.
+        if (referenceHome) grid.setPadding(grid.getPaddingLeft(), grid.getPaddingTop(),
+                grid.getPaddingRight(), Math.round(300 * density));
         rtlAppGrid = getResources().getBoolean(R.bool.rtl_app_grid);
         // Mirror only the app grid; the header and other locales keep their own layouts.
         // single_row: one span laid out sideways, so the same adapter, glass and dock band serve a scrolling row.
@@ -653,8 +694,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             public void onChildViewDetachedFromWindow(@NonNull View v) {
             }
         });
-        if (dockRow) grid.addItemDecoration(new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames, cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
-                singleRow, cfg.dockBandAll));
+        if (dockRow) {
+            dockDecoration = new DockDecoration(COLUMNS, density, cinematic, cfg.alwaysShowNames,
+                    cfg.dockOpacity, cfg.dockGlass, cfg.dockEvenPadding, cfg.dockBand,
+                    singleRow, cfg.dockBandAll);
+            grid.addItemDecoration(dockDecoration);
+        }
         if (cfg.fadeRows) TopFade.attach(grid, 48 * density);
         // Reduced motion: the tiles are simply there, with no entrance (reloadApps skips it there too).
         if (animations && !reducedMotion) {
@@ -696,6 +741,15 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             if (singleRow && !cfg.alwaysShowNames) want += (int) (29 * density);
             if (grid.getPaddingTop() != want) {
                 grid.setPadding(grid.getPaddingLeft(), want, grid.getPaddingRight(), grid.getPaddingBottom());
+                // RecyclerView preserves the old visible row when its padding changes. On a cold
+                // start that leaves the dock at the top, directly over the large shelf clock.
+                if (referenceHome && shelfMode && !shelfTransitioning) grid.post(() -> {
+                    if (!isDestroyed() && shelfMode && !shelfTransitioning) {
+                        ((GridLayoutManager) grid.getLayoutManager()).scrollToPositionWithOffset(0, 0);
+                        grid.requestLayout();
+                        grid.post(() -> focusTile(0));
+                    }
+                });
                 // A vertical grid parks the dock on the new padding line by scrolling (onTileFocused); a sideways
                 // row cannot scroll vertically, and the layout request made from inside this layout pass is
                 // dropped, so lay the row out again on the next frame. The glass and the title were placed for the
@@ -785,6 +839,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (launcherSettingsButton) {
             ((TextView) btnSettings).setText(DesktopMode.settingsTitle(this));
             ((TextView) btnSettings).setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_home_settings_pill, 0, 0, 0);
+        } else {
+            ((TextView) btnSettings).setText(R.string.desktop_control_center);
         }
         btnSettings.setOnClickListener(v -> {
             if (launcherSettingsButton) startActivityForResult(
@@ -866,10 +922,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             btnWifi.setVisibility(View.VISIBLE);
             for (TextView button : new TextView[]{(TextView)btnInputs, btnWifi, (TextView)btnSettings}) {
                 makeIconOnly(button);
+                ViewGroup.LayoutParams size = button.getLayoutParams();
+                size.width = Math.round(52 * density);
+                size.height = Math.round(52 * density);
+                button.setLayoutParams(size);
                 button.setDefaultFocusHighlightEnabled(false);
                 button.setBackgroundResource(R.drawable.header_icon_bg);
                 button.setCompoundDrawableTintList(ColorStateList.valueOf(Color.WHITE));
-                int iconPadding = Math.round((42 - 18.2f) * density / 2);
+                int iconPadding = Math.round(13 * density);
                 button.setPaddingRelative(iconPadding,0,iconPadding,0);
             }
             ((TextView)btnSettings).setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_controls,0,0,0);
@@ -879,6 +939,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             findViewById(R.id.topButtons).addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> alignCompactHeaderIcons());
             btnSettings.setContentDescription(getString(R.string.desktop_control_center));
             btnSettings.setOnClickListener(v -> startActivity(new Intent(this,QuickSettingsActivity.class)));
+        }
+        if (referenceHome) {
+            greeting.setVisibility(View.GONE);
+            RelativeLayout.LayoutParams controls = (RelativeLayout.LayoutParams)
+                    findViewById(R.id.topButtons).getLayoutParams();
+            controls.removeRule(RelativeLayout.START_OF);
+            controls.removeRule(RelativeLayout.ALIGN_BOTTOM);
+            controls.addRule(RelativeLayout.ALIGN_PARENT_END);
+            controls.addRule(RelativeLayout.ALIGN_PARENT_TOP);
+            controls.topMargin = Math.round(22 * density);
+            controls.bottomMargin = 0;
+            controls.setMarginEnd(0);
+            findViewById(R.id.topButtons).setLayoutParams(controls);
         }
         if (cfg.iconOnlyInputs) makeIconOnly((TextView) btnInputs);
         if (pond != null) {
@@ -1187,7 +1260,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             remoteWallpaper.start();
             videoWallpaper.start();
             updateWallpaperScrollState();
-            if (wallpaperBlurred) videoWallpaper.pause();
+            if (referenceHome && !shelfMode) {
+                videoWallpaper.pause();
+                // This Activity keeps its second-screen blur while another page is open.
+                if (!videoWallpaper.isActive()) {
+                    requestWallpaperBlur();
+                    handler.postDelayed(blurRefresh, 30_000L);
+                }
+            } else if (wallpaperBlurred) {
+                videoWallpaper.pause();
+            }
+            WallpaperBackdrop.prepare(this);
         }
         weatherWidget.start();
         handler.postDelayed(minuteTick, MINUTE_MS);
@@ -1213,6 +1296,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == MORE_APPS_REQUEST && resultCode == RESULT_OK) {
+            reloadApps(false);
+            return;
+        }
         if (requestCode == LAUNCHER_SETTINGS_REQUEST && resultCode == RESULT_OK
                 && data != null && data.getBooleanExtra(LauncherSettingsActivity.EXTRA_REORDER, false)) {
             getIntent().putExtra(LauncherSettingsActivity.EXTRA_REORDER, true);
@@ -1379,14 +1466,25 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             Bitmap videoFrame = videoWallpaper.frameForBlur();
             videoWallpaper.pause();
             if (videoFrame != null) wallpaperBlurWorker.execute(() -> {
-                Bitmap backdrop = WallpaperBlur.fromFrame(videoFrame);
-                if (backdrop != null) {
-                    WallpaperBackdrop.fromHome(this, backdrop);
-                    backdrop.recycle();
+                try {
+                    Bitmap backdrop = WallpaperBlur.fromFrame(videoFrame);
+                    if (backdrop != null) {
+                        WallpaperBackdrop.fromHome(this, backdrop);
+                        backdrop.recycle();
+                    }
+                } catch (RuntimeException | OutOfMemoryError error) {
+                    if (!videoFrame.isRecycled()) videoFrame.recycle();
                 }
             });
         }
         weatherWidget.stop();
+        if (shelfTransition != null) {
+            ValueAnimator running = shelfTransition;
+            shelfTransition = null;
+            running.cancel();
+            shelfTransitioning = false;
+        }
+        handler.removeCallbacks(blurRefresh);
         stopAmbientAnimation();
         hero.animate().cancel();
         ambient.animate().cancel();
@@ -1476,6 +1574,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private void updateWallpaperScrollState(int focused) {
+        if (referenceHome) return;
         if (grid == null || blurredWallpaper == null || videoWallpaper == null) return;
         boolean dockFocused = focused >= 0 && (singleRow || focused < COLUMNS);
         boolean gridFocused = !singleRow && focused >= COLUMNS;
@@ -1556,7 +1655,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         // Vendor keys (TCL Netflix button, 4062) never reach the key services, only the focused window.
         if (event.getKeyCode() >= 1000 && RemoteKeys.handle(this, event, homeAppKeys.get(event.getKeyCode()), null)) return true;
         if (handleSettingsKey(event)) return true;
-        if (tileMenuEnabled && !reordering && openPopup == null && cardPrompt == null
+        if (tileMenuEnabled && !reordering && (openPopup == null || !openPopup.isShowing()) && cardPrompt == null
                 && event.getKeyCode() == KeyEvent.KEYCODE_MENU) {
             int position = focusedTilePosition();
             if (position >= 0 && position < adapter.appCount()
@@ -1885,7 +1984,12 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     public void onBackPressed() {
         if (inWallpaperMode) { closeWallpaperMode(); return; }
-        // Back from later rows returns to the first row; Back on the first screen shows the wallpaper.
+        // Any app in the first visible row can open the wallpaper view with one Back press.
+        if (referenceHome && shelfMode && !shelfTransitioning && !reordering) {
+            openWallpaperMode();
+            return;
+        }
+        // From later rows, Back returns to the first row before opening the wallpaper view.
         GridLayoutManager layout = (GridLayoutManager) grid.getLayoutManager();
         int focused = focusedTilePosition();
         if (!reordering && appLibrary == null && layout != null && adapter.appCount() > 0
@@ -2042,8 +2146,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         screensaverOpening = true;
         root.removeCallbacks(showIdleScreensaver);
         screensaverIdle.pause();
-        android.graphics.Bitmap frame = android.graphics.Bitmap.createBitmap(
-                Math.max(1, root.getWidth()), Math.max(1, root.getHeight()), android.graphics.Bitmap.Config.ARGB_8888);
+        Bitmap frame = Bitmap.createBitmap(Math.max(1, root.getWidth()), Math.max(1, root.getHeight()),
+                Bitmap.Config.ARGB_8888);
         try {
             android.view.PixelCopy.request(getWindow(), frame, result -> {
                 if (!headerResumed || !hasWindowFocus() || isFinishing() || isDestroyed()) {
@@ -2063,37 +2167,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     public void onLibraryRequested() {
-        if (appLibrary != null) appLibrary.close();
         if (openPopup != null) openPopup.dismiss();
-        libraryFocusPending = false;
-        libraryFromTopBar = false;
-        libraryFromVpnPill = false;
-        appLibrary = new AppLibraryDialog(this, animations, reducedMotion, false, true, adapter::containsPackage, () -> reloadApps(false), () -> {
-            appLibrary = null;
-            openPopup = null;
-            if (libraryFromTopBar) {
-                libraryFromTopBar = false;
-                btnLibraryTop.requestFocus();
-                return;
-            }
-            boolean fromVpnPill = libraryFromVpnPill;
-            libraryFromVpnPill = false;
-            // The VPN pill can hide while the library is open (its VPN dropped): then focus goes as from the grid.
-            if (fromVpnPill && btnVpn.getVisibility() == View.VISIBLE) {
-                btnVpn.requestFocus();
-                return;
-            }
-            libraryFocusPending = true;
-            grid.post(() -> {
-                if (libraryFocusPending && appLibrary == null && hasWindowFocus() && !isFinishing()) focusLibrary();
-            });
-        });
-        openPopup = appLibrary.popup;
-        appLibrary.show();
+        if (!shelfMode && blurredWallpaper.getDrawable() instanceof BitmapDrawable) {
+            Bitmap frame = ((BitmapDrawable) blurredWallpaper.getDrawable()).getBitmap();
+            WallpaperBackdrop.fromHome(this, frame);
+        }
+        Intent intent = new Intent(this, MoreAppsActivity.class);
+        intent.putStringArrayListExtra(MoreAppsActivity.EXTRA_HOME_PACKAGES, adapter.homePackages());
+        startActivityForResult(intent, MORE_APPS_REQUEST);
     }
 
     @Override
     public void onTileFocused(int position, View card) {
+        if (shelfTransitioning) return;
         lastFocused = position;
         lastFocusedKey = adapter.keyAt(position);
         // Focus can move before RecyclerView sends a scroll callback, so update both transitions here.
@@ -2169,9 +2255,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
             showHero(position, scroll ? r.top - dy : r.top);
         } else {
-            // Below the dock (or in a plain grid) the glow follows the tile without the big name; letting it
-            // fade out left the grid on plain black.
+            // Leaving the top row moves the shelf off screen and brings the app grid up, as on tvOS.
+            // The first row's focus path parks it at the shelf boundary again when navigating back up.
+            boolean leavingShelf = dockRow && !singleRow && heroShown;
             showGlowOnly(position);
+            if (referenceHome || leavingShelf) {
+                int dy = referenceHome
+                        ? item.getTop() - (int) (145 * density)
+                        : Math.min(grid.getPaddingTop(), Math.max(0,
+                                item.getTop() - (int) (150 * density)));
+                if (Math.abs(dy) > (int) (8 * density)) {
+                    if (!animations || reducedMotion) grid.scrollBy(0, dy);
+                    else grid.smoothScrollBy(0, dy);
+                }
+            }
             // Scroll just enough so the whole glass (not only the tile) is visible.
             revealRect.set(0, -(int) pad * 2, item.getWidth(), item.getHeight() + (int) pad);
             grid.requestChildRectangleOnScreen(item, revealRect, reducedMotion);
@@ -2196,7 +2293,164 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     // ---- top shelf -------------------------------------------------------------------------------
 
+    /** Switch between the clock shelf and the app grid while keeping the chosen wallpaper visible. */
+    private void updateShelfMode(boolean shelf) {
+        if (!referenceHome || shelfMode == shelf || shelfTransitioning) return;
+        shelfMode = shelf;
+        shelfProgress = shelf ? 0f : 1f;
+        shelfInfo.setVisibility(shelf ? View.VISIBLE : View.GONE);
+        shelfInfo.setAlpha(1f);
+        shelfInfo.setTranslationY(0f);
+        gridClock.setVisibility(shelf ? View.GONE : View.VISIBLE);
+        gridClock.setAlpha(1f);
+        if (dockDecoration != null) {
+            dockDecoration.setBandVisible(shelf && dockBandConfigured);
+            dockDecoration.setTransitionOpacity(1f);
+            grid.invalidate();
+        }
+        handler.removeCallbacks(blurRefresh);
+        if (shelf) {
+            videoWallpaper.start();
+            blurGeneration++;
+            blurredWallpaper.animate().cancel();
+            if (animations && !reducedMotion)
+                blurredWallpaper.animate().alpha(0f).setDuration(180)
+                        .withEndAction(() -> blurredWallpaper.setVisibility(View.GONE)).start();
+            else {
+                blurredWallpaper.setAlpha(0f);
+                blurredWallpaper.setVisibility(View.GONE);
+            }
+        } else {
+            blurredWallpaper.setVisibility(View.VISIBLE);
+            requestWallpaperBlur();
+            videoWallpaper.pause();
+            handler.postDelayed(blurRefresh, 30_000L);
+        }
+    }
+
+    /** One timeline controls the grid's motion, the clock's exit and the wallpaper blur. */
+    private void animateShelfTransition(boolean toShelf, int target) {
+        if (!animations || reducedMotion) {
+            if (!toShelf) {
+                ((GridLayoutManager) grid.getLayoutManager()).scrollToPositionWithOffset(target,
+                        Math.round(145 * density) - grid.getPaddingTop());
+                grid.post(() -> focusTile(target));
+            } else focusTile(target);
+            return;
+        }
+        if (shelfTransition != null) shelfTransition.cancel();
+        cancelPendingFocusScroll();
+        grid.stopScroll();
+        RecyclerView.ViewHolder holder = grid.findViewHolderForAdapterPosition(target);
+        int itemTop = holder == null ? (toShelf ? 0 : grid.getPaddingTop() + Math.round(160 * density))
+                : holder.itemView.getTop();
+        int distance = itemTop - (toShelf ? grid.getPaddingTop() : Math.round(145 * density));
+        shelfMode = toShelf;
+        shelfTransitioning = true;
+        handler.removeCallbacks(blurRefresh);
+        shelfInfo.setVisibility(View.VISIBLE);
+        gridClock.setVisibility(View.VISIBLE);
+        blurredWallpaper.animate().cancel();
+        blurredWallpaper.setVisibility(View.VISIBLE);
+        if (toShelf) {
+            blurGeneration++;
+            videoWallpaper.start();
+        } else {
+            requestWallpaperBlur();
+            videoWallpaper.pause();
+        }
+        if (dockDecoration != null) dockDecoration.setBandVisible(dockBandConfigured);
+        glass.animate().cancel();
+        glass.setAlpha(0f);
+        glassShown = false;
+        // Keep focus on a tile throughout the scroll. Otherwise RecyclerView may
+        // recycle the departing tile and Android briefly moves focus to the Wi-Fi pill.
+        if (holder != null) {
+            View targetCard = holder.itemView.findViewById(R.id.card);
+            if (targetCard != null) targetCard.requestFocus();
+        }
+        setShelfProgress(toShelf ? 1f : 0f);
+        final int[] moved = {0};
+        ValueAnimator animation = ValueAnimator.ofFloat(0f, 1f);
+        shelfTransition = animation;
+        animation.setDuration(SHELF_TRANSITION_MS);
+        animation.setInterpolator(new DecelerateInterpolator(1.1f));
+        animation.addUpdateListener(value -> {
+            float fraction = (float) value.getAnimatedValue();
+            int next = Math.round(distance * fraction);
+            grid.scrollBy(0, next - moved[0]);
+            moved[0] = next;
+            setShelfProgress(toShelf ? 1f - fraction : fraction);
+        });
+        animation.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator ended) {
+                if (shelfTransition != ended) return;
+                shelfTransition = null;
+                shelfTransitioning = false;
+                setShelfProgress(toShelf ? 0f : 1f);
+                shelfInfo.setVisibility(toShelf ? View.VISIBLE : View.GONE);
+                gridClock.setVisibility(toShelf ? View.GONE : View.VISIBLE);
+                if (toShelf) blurredWallpaper.setVisibility(View.GONE);
+                else handler.postDelayed(blurRefresh, 30_000L);
+                if (dockDecoration != null) dockDecoration.setBandVisible(toShelf && dockBandConfigured);
+                focusTile(target);
+            }
+        });
+        animation.start();
+    }
+
+    private void setShelfProgress(float progress) {
+        shelfProgress = progress;
+        shelfInfo.setAlpha(1f - progress);
+        shelfInfo.setTranslationY(-22 * density * progress);
+        gridClock.setAlpha(progress);
+        blurredWallpaper.setAlpha(blurredWallpaper.getDrawable() == null ? 0f : progress);
+        if (dockDecoration != null) {
+            dockDecoration.setTransitionOpacity(1f - progress);
+            grid.invalidate();
+        }
+    }
+
+    private void requestWallpaperBlur() {
+        int generation = ++blurGeneration;
+        boolean videoActive = videoWallpaper.isActive();
+        Bitmap videoFrame = videoWallpaper.frameForBlur();
+        wallpaperBlurWorker.execute(() -> {
+            Bitmap bitmap = null;
+            try {
+                bitmap = videoFrame == null ? null : WallpaperBlur.fromFrame(videoFrame);
+                if (videoActive) {
+                    if (bitmap == null) bitmap = WallpaperBackdrop.current(this);
+                } else {
+                    if (bitmap == null) bitmap = remoteWallpaper.blurredFrame();
+                    if (bitmap == null) bitmap = wallpaperPlayer.blurredFrame();
+                }
+            } catch (Exception | OutOfMemoryError ignored) {
+                if (videoFrame != null && !videoFrame.isRecycled()) videoFrame.recycle();
+            }
+            Bitmap result = bitmap;
+            root.post(() -> {
+                if (isDestroyed() || shelfMode || generation != blurGeneration) {
+                    if (result != null) result.recycle();
+                    return;
+                }
+                if (result == null) return;
+                Bitmap previous = blurredWallpaper.getDrawable() instanceof BitmapDrawable
+                        ? ((BitmapDrawable) blurredWallpaper.getDrawable()).getBitmap() : null;
+                blurredWallpaper.setImageBitmap(result);
+                WallpaperBackdrop.fromHome(this, result);
+                blurredWallpaper.animate().cancel();
+                if (shelfTransitioning) blurredWallpaper.setAlpha(shelfProgress);
+                else if (animations && !reducedMotion && blurredWallpaper.getAlpha() == 0f)
+                    blurredWallpaper.animate().alpha(1f).setDuration(220).start();
+                else blurredWallpaper.setAlpha(1f);
+                if (previous != null && previous != result) root.postDelayed(previous::recycle, 500);
+            });
+        });
+    }
+
     private void showHero(int position, float dockTopInRoot) {
+        updateShelfMode(true);
         String label = adapter.labelAt(position);
         int color = adapter.ambientColorAt(position);
         float y = dockTopInRoot - 14 * density - 26 * density - hero.getHeight();
@@ -2473,6 +2727,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      * name above the dock does not show (every grid tile has its name underneath).
      */
     private void showGlowOnly(int position) {
+        updateShelfMode(false);
         int color = adapter.ambientColorAt(position);
         stopAmbientAnimation();
         hero.animate().cancel();
@@ -2480,6 +2735,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         hero.setAlpha(0f);
         heroArt.animate().cancel();
         heroArt.setAlpha(0f);
+        if (referenceHome && cinematic && heroArtAlpha > 0f) showHeroArt(position);
         heroShown = false;
         if (!ambientGlow) return;
         if (!animations || reducedMotion) {
@@ -2717,12 +2973,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     @Override
     public boolean onTileVerticalKey(int position, int keyCode) {
+        if (shelfTransitioning) return true;
         int count = adapter.appCount();
         int target;
         if (singleRow) {
             // One row: Up leaves for the top bar, Down has nowhere to go, and Left/Right walk the whole row,
             // stopping at its two ends (the default focus search scrolls the row to the next tile).
-            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return false;
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (referenceHome) return focusToolbox();
+                return false;
+            }
             if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return true;
             boolean forward = rtlAppGrid ? keyCode == KeyEvent.KEYCODE_DPAD_LEFT : keyCode == KeyEvent.KEYCODE_DPAD_RIGHT;
             int last = adapter.focusablePosition(count - 1);
@@ -2746,7 +3006,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     rtlAppGrid, keyCode == KeyEvent.KEYCODE_DPAD_LEFT);
         }
         if (keyCode == KeyEvent.KEYCODE_DPAD_UP) {
-            if (position < COLUMNS) return false;          // dock row: let focus move to the top bar
+            if (position < COLUMNS) {
+                if (referenceHome) return focusToolbox();
+                return false;
+            }
             target = position - COLUMNS;
         } else {
             int lastRowStart = ((count - 1) / COLUMNS) * COLUMNS;
@@ -2756,10 +3019,27 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
             target = Math.min(position + COLUMNS, count - 1);
         }
+        if (referenceHome && position < COLUMNS && target >= COLUMNS) {
+            animateShelfTransition(false, target);
+            grid.playSoundEffect(SoundEffectConstants.NAVIGATION_DOWN);
+            return true;
+        }
+        if (referenceHome && position >= COLUMNS && target < COLUMNS) {
+            animateShelfTransition(true, target);
+            grid.playSoundEffect(SoundEffectConstants.NAVIGATION_UP);
+            return true;
+        }
         focusTile(target);
         // The default focus search clicks for Left/Right; Up/Down are handled here, so click for them too.
         grid.playSoundEffect(keyCode == KeyEvent.KEYCODE_DPAD_UP
                 ? SoundEffectConstants.NAVIGATION_UP : SoundEffectConstants.NAVIGATION_DOWN);
+        return true;
+    }
+
+    private boolean focusToolbox() {
+        View toolbox = findViewById(R.id.btnSettings);
+        if (!toolbox.requestFocus()) return false;
+        grid.playSoundEffect(SoundEffectConstants.NAVIGATION_UP);
         return true;
     }
 
@@ -2950,7 +3230,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private void updateClockVisibility() {
         boolean valid = System.currentTimeMillis() >= TIME_VALID_AFTER_MS;
-        clockBlock.setVisibility(valid ? View.VISIBLE : View.INVISIBLE);
+        clockBlock.setVisibility(referenceHome ? View.GONE : valid ? View.VISIBLE : View.INVISIBLE);
         handler.removeCallbacks(clockCheck);
         if (valid) {
             updateGreeting();
@@ -3016,6 +3296,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         }
         if (shamsi) shamsiDate.setText(Shamsi.today(getResources()));
         if (lunar) lunarDate.setText(Lunar.today(getResources(), lunarOffset));
+        if (referenceHome) {
+            boolean showLunar = lunar || "zh".equals(lang);
+            shelfLunarDate.setVisibility(showLunar ? View.VISIBLE : View.GONE);
+            if (showLunar) shelfLunarDate.setText("zh".equals(lang)
+                    ? Lunar.todayShortChinese(lunarOffset)
+                    : Lunar.today(getResources(), lunarOffset));
+        }
     }
 
     // ---- race-weekend panel (a theme's race_calendar) -----------------------------------------------
@@ -3223,12 +3510,13 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean libraryFromVpnPill;
 
     private void alignCompactHeaderIcons() {
+        if (referenceHome) return;
         View row=findViewById(R.id.topButtons);
         if(row.getHeight()==0) return;
         android.graphics.Rect ink=new android.graphics.Rect();
         greeting.getPaint().getTextBounds("GenTV",0,5,ink);
         float inkBottom=greeting.getBaseline()+ink.bottom;
-        float glyphBottomFromCenter=(24.5f/28f-0.5f)*Math.round(18.2f*density);
+        float glyphBottomFromCenter=(24.5f/28f-0.5f)*Math.round(26f*density);
         // Move the fixed-size row, never its children's padding: negative padding feeds back
         // into TextView measurement and makes the focused background oscillate.
         int margin=Math.round(greeting.getHeight()-inkBottom-row.getHeight()/2f+glyphBottomFromCenter);
@@ -3859,6 +4147,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             });
         }
         addSettingsMenuRow(rows, popup, R.string.desktop_control_center, () -> startActivity(new Intent(this, QuickSettingsActivity.class)));
+        addSettingsMenuRow(rows, popup, R.string.adb_guide_title, () -> startActivity(new Intent(this, AdbGuideActivity.class)));
+        addSettingsMenuRow(rows, popup, R.string.weather_settings_title, () -> startActivity(new Intent(this, WeatherSettingsActivity.class)));
         if (moduleCards) addSettingsMenuRow(rows, popup, R.string.module_cards, this::showModuleCards);
         if (dockRow) addSettingsMenuRow(rows, popup, R.string.dock_edit, this::startDockEdit);
         addSettingsMenuRow(rows, popup, R.string.reorder, this::toggleReorder);
@@ -3881,20 +4171,22 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     public void onTileLongPress(int position, View card) {
         if (reordering) return;
+        if (openPopup != null && openPopup.isShowing()) openPopup.dismiss();
         String key = adapter.keyAt(position);
         String pkg = adapter.packageAt(position);
         // Empty dock slots and the Default-home tile carry the launcher's own package: no menu for them.
         if (DesktopExtras.folder(key)) { DesktopFolders.edit(this,key); return; }
         if (key == null || pkg == null || pkg.equals(getPackageName())) return;
-        View panel = getLayoutInflater().inflate(R.layout.popup_inputs, root, false);
+        TileActionBubble panel = (TileActionBubble) getLayoutInflater()
+                .inflate(R.layout.popup_tile_actions, root, false);
         LinearLayout rows = panel.findViewById(R.id.rows);
-        PopupWindow popup = glassPopup(panel, (int) (200 * density));
+        PopupWindow popup = glassPopup(panel, (int) (320 * density));
         if (dockRow && position < adapter.movableCount()) {
             boolean inDock = position < COLUMNS;
-            addSettingsMenuRow(rows, popup, inDock ? R.string.tile_replace_in_dock : R.string.tile_add_to_dock,
+            addTileActionRow(rows, popup, inDock ? R.string.tile_replace_in_dock : R.string.tile_add_to_dock,
                     () -> startDockEditFor(key, inDock));
         }
-        if (position < adapter.movableCount()) addSettingsMenuRow(rows, popup, R.string.tile_move, () -> {
+        if (position < adapter.movableCount()) addTileActionRow(rows, popup, R.string.tile_move, () -> {
             if (!beginReorder()) return;
             int at = adapter.positionOf(key);   // beginReorder can rebuild the tiles
             if (at < 0) return;
@@ -3902,44 +4194,135 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             pickUp(at);
             Toast.makeText(this, R.string.reorder_hint, Toast.LENGTH_LONG).show();
         });
-        if (appLibraryEnabled) addSettingsMenuRow(rows, popup, R.string.library_remove_shortcut, () -> {
+        if (appLibraryEnabled) addTileActionRow(rows, popup, R.string.library_remove_shortcut, () -> {
             if (LibraryApps.save(this, pkg, false)) reloadApps(false);
             else Toast.makeText(this, R.string.library_save_failed, Toast.LENGTH_LONG).show();
         });
-        addSettingsMenuRow(rows, popup, R.string.desktop_rename, () -> {
-            android.widget.EditText input = new android.widget.EditText(this);
-            input.setSingleLine(true);
-            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(60)});
-            input.setText(DesktopStore.name(this, key, ""));
-            new android.app.AlertDialog.Builder(this).setTitle(R.string.desktop_rename).setView(input)
-                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                        if (!DesktopStore.rename(this, key, input.getText().toString().trim())) Toast.makeText(this, R.string.library_save_failed, Toast.LENGTH_LONG).show();
-                    }).setNegativeButton(android.R.string.cancel, null).show();
-        });
-        addSettingsMenuRow(rows, popup, R.string.desktop_move_folder, () -> DesktopFolders.move(this,key));
         if (DesktopStore.inputSettings(this).optJSONObject("images").has(key))
-            addSettingsMenuRow(rows,popup,R.string.desktop_original_image,() -> DesktopFolders.resetImage(this,key));
+            addTileActionRow(rows,popup,R.string.desktop_original_image,() -> DesktopFolders.resetImage(this,key));
         // Some firmware has no App info page at all; a row that only toasts "can't open" helps nobody.
         Intent info = SystemSettings.appInfo(this, pkg);
-        if (info != null) addSettingsMenuRow(rows, popup, R.string.library_app_info, () -> open(info));
-        panel.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
-        popup.setWidth(Math.max((int) (200 * density), panel.getMeasuredWidth()));
-        // Dock tiles sit near the bottom of the screen: open the menu above the tile when it would not fit below.
-        int[] at = new int[2];
-        card.getLocationInWindow(at);
-        int gap = (int) (10 * density), height = panel.getMeasuredHeight();
-        if (at[1] + card.getHeight() + gap + height <= root.getHeight()) {
-            dropIn(popup, panel, card, Gravity.START);
+        if (info != null) addTileActionRow(rows, popup, R.string.library_app_info, () -> open(info));
+        int width = (int) (320 * density);
+        panel.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.UNSPECIFIED);
+        // Use the drawn bounds: the focused card is scaled beyond its layout width.
+        Rect cardBounds = new Rect();
+        card.getGlobalVisibleRect(cardBounds);
+        int[] rootAt = new int[2];
+        root.getLocationOnScreen(rootAt);
+        cardBounds.offset(-rootAt[0], -rootAt[1]);
+        int extraX = Math.round(card.getWidth() * Math.max(0f, adapter.focusScale() - card.getScaleX()) / 2f);
+        int extraY = Math.round(card.getHeight() * Math.max(0f, adapter.focusScale() - card.getScaleY()) / 2f);
+        cardBounds.inset(-extraX, -extraY);
+        int gap = (int) (16 * density), safe = (int) (24 * density);
+        int height = panel.getMeasuredHeight();
+        int x, y, side;
+        int right = cardBounds.right + gap;
+        int left = cardBounds.left - width - gap;
+        if (right + width <= root.getWidth() - safe) {
+            x = right;
+            y = cardBounds.centerY() - height / 2;
+            side = TileActionBubble.RIGHT;
+        } else if (left >= safe) {
+            x = left;
+            y = cardBounds.centerY() - height / 2;
+            side = TileActionBubble.LEFT;
         } else {
-            panel.setAlpha(0f);
-            panel.setPivotY(height);
-            panel.setScaleY(0.92f);
-            panel.setTranslationY(8 * density);
-            popup.showAtLocation(root, Gravity.NO_GRAVITY, at[0], Math.max(0, at[1] - gap - height));
-            panel.animate().alpha(1f).scaleY(1f).translationY(0f).setDuration(220)
-                    .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start();
+            x = cardBounds.centerX() - width / 2;
+            int above = cardBounds.top - height - gap;
+            int below = cardBounds.bottom + gap;
+            y = above >= safe ? above : below;
+            side = above >= safe ? TileActionBubble.ABOVE : TileActionBubble.BELOW;
         }
-        rows.getChildAt(0).requestFocus();
+        x = Math.max(safe, Math.min(x, root.getWidth() - width - safe));
+        y = Math.max(safe, Math.min(y, root.getHeight() - height - safe));
+        int pointer = panel.pointerSize();
+        int popupX = x - (side == TileActionBubble.RIGHT ? pointer : 0);
+        int popupY = y - (side == TileActionBubble.BELOW ? pointer : 0);
+        panel.pointTo(side, side <= TileActionBubble.LEFT
+                ? cardBounds.centerY() - popupY : cardBounds.centerX() - popupX);
+        popup.setWidth(width + (side <= TileActionBubble.LEFT ? pointer : 0));
+        // Dim the rest of Home while leaving the selected app unobscured.
+        Path clearTile = new Path();
+        clearTile.addRoundRect(new RectF(cardBounds), 18 * density, 18 * density, Path.Direction.CW);
+        Path blurTiles = new Path();
+        Rect tileBounds = new Rect();
+        for (int index = 0; index < grid.getChildCount(); index++) {
+            View tile = grid.getChildAt(index);
+            View otherCard = tile.findViewById(R.id.card);
+            if (otherCard == null || otherCard == card || otherCard.getVisibility() != View.VISIBLE) continue;
+            if (otherCard.getGlobalVisibleRect(tileBounds)) {
+                tileBounds.offset(-rootAt[0], -rootAt[1]);
+                blurTiles.addRoundRect(new RectF(tileBounds), 20 * density, 20 * density, Path.Direction.CW);
+            }
+            View name = tile.findViewById(R.id.name);
+            if (name != null && name.getVisibility() == View.VISIBLE && name.getGlobalVisibleRect(tileBounds)) {
+                tileBounds.offset(-rootAt[0], -rootAt[1]);
+                blurTiles.addRect(new RectF(tileBounds), Path.Direction.CW);
+            }
+        }
+        int snapshotWidth = Math.max(1, Math.min(960, root.getWidth() / 2));
+        int snapshotHeight = Math.max(1, Math.round(snapshotWidth
+                * root.getHeight() / (float) Math.max(1, root.getWidth())));
+        Bitmap snapshot = Bitmap.createBitmap(snapshotWidth, snapshotHeight, Bitmap.Config.ARGB_8888);
+        final Bitmap[] blurred = {null};
+        View scrim = new View(this) {
+            private final Paint blurPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+            @Override protected void onDraw(Canvas canvas) {
+                if (blurred[0] != null) {
+                    int saved = canvas.save();
+                    canvas.clipPath(blurTiles);
+                    canvas.drawBitmap(blurred[0], null,
+                            new Rect(0, 0, getWidth(), getHeight()), blurPaint);
+                    canvas.restoreToCount(saved);
+                }
+                int saved = canvas.save();
+                canvas.clipOutPath(clearTile);
+                canvas.drawColor(0x80000000);
+                canvas.restoreToCount(saved);
+            }
+        };
+        scrim.setOnClickListener(v -> popup.dismiss());
+        popup.setOnDismissListener(() -> {
+            root.removeView(scrim);
+            if (blurred[0] != null) blurred[0].recycle();
+            if (openPopup == popup) openPopup = null;
+            card.post(() -> {
+                if (card.isAttachedToWindow() && card.isFocusable()) card.requestFocus();
+            });
+        });
+        // PixelCopy reads the hardware-rendered window into a software bitmap. Drawing the view tree
+        // into a software Canvas crashes when an app icon is backed by a hardware Bitmap (Android 9).
+        // Keep the overlay hidden until the copy completes so it cannot appear in its own snapshot.
+        java.util.function.Consumer<Boolean> showMenu = copied -> {
+            if (openPopup != popup || !headerResumed || !hasWindowFocus()
+                    || isFinishing() || isDestroyed() || !card.isAttachedToWindow()) {
+                snapshot.recycle();
+                if (openPopup == popup) openPopup = null;
+                return;
+            }
+            root.addView(scrim, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            popup.showAtLocation(root, Gravity.TOP | Gravity.LEFT, popupX, popupY);
+            rows.getChildAt(0).post(() -> rows.getChildAt(0).requestFocusFromTouch());
+            if (!copied) { snapshot.recycle(); return; }
+            wallpaperBlurWorker.execute(() -> {
+                Bitmap result = WallpaperBlur.menuFrame(snapshot);
+                runOnUiThread(() -> {
+                    if (scrim.getParent() == root) {
+                        blurred[0] = result;
+                        scrim.invalidate();
+                    } else if (result != null) result.recycle();
+                });
+            });
+        };
+        try {
+            android.view.PixelCopy.request(getWindow(), snapshot,
+                    result -> showMenu.accept(result == android.view.PixelCopy.SUCCESS), handler);
+        } catch (IllegalArgumentException unavailable) {
+            showMenu.accept(false);
+        }
     }
 
     void moveFolderTile(String key) {
@@ -4005,10 +4388,26 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     }
 
     private void addSettingsMenuRow(LinearLayout rows, PopupWindow popup, int title, Runnable action) {
-        View row = getLayoutInflater().inflate(R.layout.item_input, rows, false);
-        row.findViewById(R.id.icon).setVisibility(View.GONE);
-        row.findViewById(R.id.dot).setVisibility(View.GONE);
-        row.findViewById(R.id.status).setVisibility(View.GONE);
+        addMenuRow(rows, popup, title, action, R.layout.item_input);
+    }
+
+    private void addTileActionRow(LinearLayout rows, PopupWindow popup, int title, Runnable action) {
+        addMenuRow(rows, popup, title, action, R.layout.item_tile_action);
+    }
+
+    private void addMenuRow(LinearLayout rows, PopupWindow popup, int title, Runnable action, int layout) {
+        View row = getLayoutInflater().inflate(layout, rows, false);
+        if (layout == R.layout.item_input) {
+            row.findViewById(R.id.icon).setVisibility(View.GONE);
+            row.findViewById(R.id.dot).setVisibility(View.GONE);
+            row.findViewById(R.id.status).setVisibility(View.GONE);
+        } else {
+            LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, (int) (52 * density));
+            spacing.topMargin = Math.round(density);
+            spacing.bottomMargin = Math.round(density);
+            row.setLayoutParams(spacing);
+        }
         ((TextView) row.findViewById(R.id.title)).setText(title);
         row.setOnClickListener(v -> {
             popup.dismiss();

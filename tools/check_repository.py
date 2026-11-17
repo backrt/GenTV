@@ -12,7 +12,7 @@ lock = json.loads((root/'phone/framework-lock.json').read_text(encoding='utf-8')
 for name, expected in lock['sha256'].items():
     path = root/'phone/framework'/name
     assert path.is_file(), f'Missing framework source: {name}'
-    # The lock records LF bytes; Git may check text sources out as CRLF on Windows.
+    # Git may check text sources out with CRLF on Windows; the lock records LF source bytes.
     source = path.read_bytes()
     if path.suffix in {'.kt', '.kts', '.java', '.json', '.md', '.xml', '.txt', '.properties', '.gradle'}:
         source = source.replace(b'\r\n', b'\n')

@@ -36,6 +36,7 @@ import com.gentv.mobile.ui.MoreInfo
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Icon
 import com.gentv.mobile.ui.Body
@@ -52,6 +53,7 @@ fun LookScreen(
     onClose: () -> Unit,
     onApplyLook: (LookId) -> Unit,
     onApplyPhoto: (PickedFile) -> Unit,
+    onApplyVideo: (PickedFile) -> Unit,
 ) {
     val resolver = LocalContext.current.contentResolver
     val busy = look.applying != null
@@ -72,6 +74,23 @@ fun LookScreen(
             onApplyPhoto(PickedFile(name, size) { resolver.openInputStream(uri) ?: error("can't open") })
         }
     }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            var name = "video.mp4"
+            var size = 0L
+            runCatching {
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val n = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        val z = c.getColumnIndex(OpenableColumns.SIZE)
+                        if (n >= 0 && !c.isNull(n)) name = c.getString(n) ?: name
+                        if (z >= 0 && !c.isNull(z)) size = c.getLong(z)
+                    }
+                }
+            }
+            onApplyVideo(PickedFile(name, size) { resolver.openInputStream(uri) ?: error("can't open") })
+        }
+    }
     ScreenFrame(
         top = { TopBar(back = "Home screen", onBack = onClose, tvName = null) },
         bottom = { BigButton("Done", onClose, enabled = !busy) },
@@ -81,6 +100,7 @@ fun LookScreen(
             MoreInfo("Looks") {
                 Body("Changes the wallpaper, dock and colours of the compatible desktop home screen. Your apps stay the same.", color = GenTVPalette.Ink)
                 Body("Your own photo: pick any photo from your phone. GenTV crops it to fit the TV and makes it small before sending.", color = GenTVPalette.Ink)
+                Body("Your own video: pick an MP4 up to 100 MB. The TV plays it silently in a loop while Home is visible.", color = GenTVPalette.Ink)
             }
         }
         look.message?.let { if (it.ok) InfoChip(Icons.Rounded.CheckCircle, it.message) else Note(it.message) }
@@ -103,6 +123,15 @@ fun LookScreen(
             }
         }
         if (look.applying == "photo") Text("Making it TV-sized and sending…", style = MaterialTheme.typography.bodyMedium, color = GenTVPalette.Ink)
+        ChoiceCard("Your video", selected = look.current == "video", enabled = !busy, onClick = {
+            videoPicker.launch(arrayOf("video/mp4"))
+        }, preview = {
+            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(GenTVPalette.BlueSoft), contentAlignment = Alignment.Center) {
+                if (look.applying == "video") Spinner(26.dp)
+                else Icon(Icons.Rounded.PlayCircle, "Add your video", Modifier.size(36.dp), tint = GenTVPalette.Blue)
+            }
+        })
+        if (look.applying == "video") Text("Sending video to TV…", style = MaterialTheme.typography.bodyMedium, color = GenTVPalette.Ink)
     }
 }
 

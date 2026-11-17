@@ -1,0 +1,13 @@
+<resources>
+    <string name="desktop_rename">在桌面重命名</string>
+    <string name="desktop_control_center">控制中心</string>
+    <string name="desktop_volume_down">降低音量</string>
+    <string name="desktop_volume_up">提高音量</string>
+    <string name="desktop_move_folder">移到文件夹</string>
+    <string name="desktop_folder_new">新建文件夹</string>
+    <string name="desktop_folder_rename">重命名文件夹</string>
+    <string name="desktop_folder_edit">选择应用</string>
+    <string name="desktop_folder_dissolve">解散文件夹</string>
+    <string name="desktop_folder_empty">没有可添加的应用。长按确定键可添加应用。</string>
+    <string name="desktop_original_image">使用应用原始图片</string>
+</resources>

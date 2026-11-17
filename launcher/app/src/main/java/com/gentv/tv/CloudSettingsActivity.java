@@ -2,7 +2,6 @@ package com.gentv.tv;
 
 import android.app.Activity;
 import android.view.*;
-import android.graphics.drawable.*;
 import android.graphics.Typeface;
 import android.os.Bundle;
 import android.widget.*;
@@ -31,18 +30,16 @@ public final class CloudSettingsActivity extends Activity {
     private TextView text(String value, int size, int color) {
         TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(color); return view;
     }
-    private GradientDrawable surface(int color, int stroke, int width, int radius) {
-        GradientDrawable shape = new GradientDrawable(); shape.setColor(color); shape.setCornerRadius(dp(radius));
-        shape.setStroke(dp(width),stroke); return shape;
-    }
     private Button action(int label, boolean primary) {
         Button button = new Button(this); button.setFocusableInTouchMode(true); button.setText(label); button.setTextSize(15); button.setAllCaps(false);
-        button.setTextColor(0xFFF5F5F7); button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        StateListDrawable background = new StateListDrawable();
-        background.addState(new int[]{android.R.attr.state_focused}, surface(primary?0xFF168FE5:0xFF424750,0xFFF5F5F7,2,12));
-        background.addState(new int[]{},surface(primary?0xFF117ABF:0xFF2D323B,0x33FFFFFF,1,12));
-        button.setBackground(background); button.setPadding(dp(20),0,dp(20),0);
-        button.setOnFocusChangeListener((v,on)->v.animate().scaleX(on?1.025f:1f).scaleY(on?1.025f:1f).setDuration(120).start());
+        button.setTextColor(new android.content.res.ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
+                new int[]{0xFF17202D, 0xFFF5F5F7}));
+        button.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        button.setBackgroundResource(R.drawable.gentv_settings_choice);
+        button.setSelected(primary);
+        button.setPadding(dp(20),0,dp(20),0);
+        TvFocusMotion.attach(button);
         return button;
     }
     @Override protected void attachBaseContext(Context base) { super.attachBaseContext(LauncherLocale.wrap(base)); }
@@ -51,7 +48,7 @@ public final class CloudSettingsActivity extends Activity {
         FrameLayout backdrop = new FrameLayout(this); backdrop.setBackgroundColor(0x88080B10); backdrop.setOnClickListener(v->{if(!mandatory) finish();}); backdrop.setFocusable(false);
         LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL); card.setPadding(dp(30),dp(26),dp(30),dp(24));
         card.setClipChildren(false); card.setClipToPadding(false);
-        card.setBackground(surface(0xF21C2129,0x40FFFFFF,1,24)); card.setElevation(dp(16)); card.setOnClickListener(v->{}); card.setFocusable(false);
+        card.setBackground(getDrawable(R.drawable.glass_panel)); card.setElevation(dp(20)); card.setOnClickListener(v->{}); card.setFocusable(false);
         FrameLayout.LayoutParams position = new FrameLayout.LayoutParams(Math.min(dp(550),getResources().getDisplayMetrics().widthPixels-dp(48)),Math.min(dp(340),getResources().getDisplayMetrics().heightPixels-dp(40)),Gravity.CENTER);
         ScrollView scroll=new ScrollView(this); scroll.setFocusable(false); scroll.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS); scroll.setFillViewport(true); scroll.addView(card); backdrop.addView(scroll,position);
         LinearLayout header = new LinearLayout(this); header.setGravity(Gravity.CENTER_VERTICAL);
@@ -70,7 +67,7 @@ public final class CloudSettingsActivity extends Activity {
         check=action(R.string.cloud_check_update,true); LinearLayout.LayoutParams main=new LinearLayout.LayoutParams(0,dp(48),1); main.leftMargin=dp(14); actions.addView(check,main); card.addView(actions);
         mandatory(TvCloud.required(this));
         check.setOnClickListener(v->check()); setContentView(backdrop);
-        WallpaperBackdrop.applyOverlay(this, findViewById(android.R.id.content));
+        WallpaperBackdrop.applyOverlay(this, (View) findViewById(android.R.id.content));
         check.requestFocus();
         if(!TvCloud.enabled()) {
             status.setText(R.string.cloud_unconfigured); check.setVisibility(View.GONE); later.requestFocus();
@@ -135,8 +132,8 @@ public final class CloudSettingsActivity extends Activity {
                 try(InputStream in=c.getInputStream(); OutputStream out=new FileOutputStream(file)) {
                     byte[] buf=new byte[8192]; int n,total=0;
                     int length=c.getContentLength();
-                    while((n=in.read(buf))!=-1) { total+=n; if(total>8*1024*1024) throw new IOException("APK too large"); out.write(buf,0,n); digest.update(buf,0,n);
-                        if(length>0 && length<=8*1024*1024) { final int percent=(int)(total*100L/length); runOnUiThread(()->{if(!isDestroyed()){progress.setIndeterminate(false);progress.setProgress(percent);}}); } }
+                    while((n=in.read(buf))!=-1) { total+=n; if(total>UpdatePackage.MAX_APK_BYTES) throw new IOException("APK too large"); out.write(buf,0,n); digest.update(buf,0,n);
+                        if(length>0 && length<=UpdatePackage.MAX_APK_BYTES) { final int percent=(int)(total*100L/length); runOnUiThread(()->{if(!isDestroyed()){progress.setIndeterminate(false);progress.setProgress(percent);}}); } }
                 }
                 StringBuilder actual=new StringBuilder(); for(byte b:digest.digest()) actual.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
                 if(!hash.equalsIgnoreCase(actual.toString())) throw new IOException("Checksum mismatch");

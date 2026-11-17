@@ -5,7 +5,7 @@ import static org.junit.Assert.*;
 
 public class ScreensaverIdleTest {
     @Test public void eachSettingWaitsTheWholeInterval() {
-        for (int minutes : new int[]{2, 10, 60}) {
+        for (int minutes : new int[]{1, 2, 10, 60}) {
             ScreensaverIdle idle = new ScreensaverIdle();
             idle.restart(1000, minutes);
             long deadline = 1000 + minutes * 60_000L;
@@ -43,8 +43,8 @@ public class ScreensaverIdleTest {
         assertFalse(idle.due(4_199_999));
         assertTrue(idle.due(4_200_000));
     }
-    @Test public void invalidStoredSettingFallsBackToTwoMinutes() {
-        for (int invalid : new int[]{-1, 1, 3, 30, 120, Integer.MAX_VALUE})
-            assertEquals(2, ScreensaverIdle.minutes(invalid));
+    @Test public void invalidStoredSettingFallsBackToOneMinute() {
+        for (int invalid : new int[]{-1, 3, 30, 120, Integer.MAX_VALUE})
+            assertEquals(1, ScreensaverIdle.minutes(invalid));
     }
 }

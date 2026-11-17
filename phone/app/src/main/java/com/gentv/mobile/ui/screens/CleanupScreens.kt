@@ -124,6 +124,7 @@ fun HomeScreenStep(
     onCloseLook: () -> Unit = {},
     onApplyLook: (com.gentv.mobile.LookId) -> Unit = {},
     onApplyPhoto: (com.gentv.mobile.PickedFile) -> Unit = {},
+    onApplyVideo: (com.gentv.mobile.PickedFile) -> Unit = {},
     onBack: () -> Unit = {},
     onPreview: () -> Unit = {},
     onMakeHome: () -> Unit = {},
@@ -183,7 +184,7 @@ fun HomeScreenStep(
             Bubble("Setting up your new home screen…") { Spinner(26.dp) }
             Body("About 30 seconds. Please don't press the remote.")
         }
-        is HomeState.Look -> LookScreen(s.look, onCloseLook, onApplyLook, onApplyPhoto)
+        is HomeState.Look -> LookScreen(s.look, onCloseLook, onApplyLook, onApplyPhoto, onApplyVideo)
         is HomeState.Installed -> ScreenFrame(top = { com.gentv.mobile.ui.TopBar("返回", onBack, null) }, bottom = {
             if (s.app == HomeApp.GENTV) BigButton("Pick a look", onOpenLook, color = GenTVPalette.BlueSoft, textColor = GenTVPalette.Ink)
             BigButton("Continue", onContinue)
